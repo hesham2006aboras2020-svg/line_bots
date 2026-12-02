@@ -13,6 +13,9 @@ Do not assume that a Messaging API bot can perform every moderation action avail
 - line_guard.models: normalized event and decision models.
 - line_guard.policy: deterministic allowlist and actor-role policy evaluation.
 - line_guard.audit: SQLite audit trail.
+- line_guard.config: environment-based settings.
+- line_guard.processor: event-to-policy-to-audit processing pipeline.
+- line_guard.runtime: application assembly helper.
 - line_guard.adapters.base: integration boundary for an authorized event source.
 - tests: policy tests.
 
@@ -26,6 +29,18 @@ Python 3.11+. No third-party runtime dependencies for the initial core.
     python -m unittest discover -s tests -v
 
 The policy engine is transport-independent. Connect an event source only after confirming that the integration is permitted by LINE's current terms and official API documentation.
+
+## Runtime configuration
+
+Copy `.env.example` to `.env` and adjust the values for your deployment. The application reads these environment variables:
+
+- `LINE_GUARD_DB`: SQLite database path.
+- `LINE_GUARD_TRUSTED_ACTORS`: comma-separated trusted actor identifiers.
+- `LINE_GUARD_GROUPS`: comma-separated protected group identifiers; empty means all groups.
+- `LINE_GUARD_REVIEW_UNKNOWN_ACTORS`: whether unknown actor roles require review.
+- `LINE_GUARD_ALERT_UNTRUSTED_INVITES`: whether untrusted invitations generate alerts.
+
+The core does not load `.env` files automatically; provide environment variables through your shell or deployment platform. Notification callbacks are injected by the application and must not assume moderation capabilities that LINE does not officially expose.
 
 ## Security principles
 
