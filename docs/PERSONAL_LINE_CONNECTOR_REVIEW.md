@@ -6,25 +6,31 @@ The product requirement is one ordinary LINE personal account for each bot ident
 
 This document records the integration boundary. It does not claim that an unofficial personal-account connector is available or working.
 
-## Current facts
+## Current facts from the review
 
 - The core policy engine is transport-independent.
 - The multi-bot work currently uses simulator identities.
 - The Render health endpoint checks the service process only.
-- OkLine 2.7.0 was found on the Python package index, but package availability is not proof of runtime compatibility, security, LINE permission, or feature completeness.
+- OkLine's own documentation describes QR login, personal-account messaging, an SSE operation stream, and a bot framework. These are vendor claims and have not been verified by this project.
+- **Version mismatch:** the public PyPI project page currently lists 2.7.0 as its latest published release, while the OkLine GitHub repository's current `pyproject.toml` declares 2.9.2. Do not assume 2.9.2 can be installed from PyPI until the publisher releases it there.
+- PyPI lists Python >=3.9, but its classifiers name Python 3.9 through 3.12 only. The current Termux Python 3.13 environment is therefore outside the explicitly listed classifier range and needs a compatibility test; the metadata alone does not prove compatibility.
+- The OkLine documentation requires Node.js 18+. The current Termux Node.js 24 environment meets that stated minimum, but does not prove runtime compatibility.
+- PyPI's displayed 2.7.0 release has no provenance attestation. This is not proof of maliciousness, but it means the package publication is not cryptographically linked there to a verified source build.
+- OkLine's own README/FAQ explicitly warns that personal-account automation violates LINE's Terms of Service and that account suspension is a real possibility.
 - No LINE account has been logged in through this repository and no live group event has been verified.
 
 ## Evaluation checklist
 
 Before connecting even a disposable test account, verify from the library's current primary documentation and source:
 
-1. Supported Python and Node.js versions, installation steps, and platform support.
-2. Whether personal-account login is explicitly supported and what user-visible authentication flow is used.
-3. Which group events are actually emitted, with example payloads.
-4. Which group operations are supported, and which are read-only or unavailable.
-5. Maintenance activity, release history, open security issues, and dependency health.
-6. Data sent to third parties, local storage behavior, and handling of authentication material.
-7. Whether the proposed use is consistent with LINE's current terms and applicable restrictions.
+1. Which exact release is published on PyPI, and whether its source tag/commit matches the published artifact.
+2. Supported Python and Node.js versions, installation steps, and Android/Termux platform support.
+3. Whether personal-account login is explicitly supported and what user-visible authentication flow is used.
+4. Which group events are actually emitted, with example payloads.
+5. Which group operations are supported, and which are read-only or unavailable.
+6. Maintenance activity, release history, open security issues, and dependency health.
+7. Data sent to third parties, local storage behavior, and handling of authentication material.
+8. Whether the proposed use is consistent with LINE's current terms and applicable restrictions.
 
 Record each item as verified, not verified, or unsupported. Do not infer support from marketing descriptions or examples alone.
 
@@ -51,4 +57,4 @@ The simulator remains the default adapter for automated tests.
 
 ## Go / no-go decision
 
-A real personal-account connector is a **no-go** until the checklist above is verified and a disposable-account test demonstrates the exact required events and operations without unsafe authentication handling. If critical capabilities are unavailable or the use is not permitted, retain simulator mode rather than claiming a live bot.
+A real personal-account connector is a **no-go** until the checklist above is verified and a disposable-account test demonstrates the exact required events and operations without unsafe authentication handling. There is also a separate policy risk: OkLine itself says personal-account automation violates LINE's Terms of Service. If the use is not permitted, retain simulator mode rather than claiming a live bot.
