@@ -1,54 +1,49 @@
 # LINE Group Guard
 
-A Python foundation for policy-driven monitoring of LINE group events.
+A modular foundation for a commercial LINE group-management service using documented and authorized integrations.
 
-## Scope and platform constraints
+## Product direction
 
-This project separates event intake, policy evaluation, audit logging, and future integrations. The initial implementation uses only documented and authorized integration boundaries. It does not collect passwords, extract or replay user sessions or tokens, impersonate personal accounts, or call undocumented LINE endpoints.
+The product is one hosted platform with 20 independently configurable modules, not 20 user-account bots. Each customer subscribes to a plan, connects an authorized LINE Official Account integration, selects modules, and manages protected groups through a future web dashboard.
 
-Do not assume that a Messaging API bot can perform every moderation action available to a human group administrator. Any enforcement capability must be verified against current official LINE documentation and exposed by an authorized API before implementation.
+See [the full product catalog](docs/PRODUCT_CATALOG.md) for module responsibilities, commands, subscription limits, permission boundaries, and LINE API limitations.
 
-## Architecture
+## Current implementation
 
-- line_guard.models: normalized event and decision models.
-- line_guard.policy: deterministic allowlist and actor-role policy evaluation.
-- line_guard.audit: SQLite audit trail.
-- line_guard.config: environment-based settings.
-- line_guard.processor: event-to-policy-to-audit processing pipeline.
-- line_guard.runtime: application assembly helper.
-- line_guard.adapters.base: integration boundary for an authorized event source.
-- tests: policy tests.
+- Transport-independent event models and policy evaluation.
+- SQLite audit log and event processor.
+- Environment-based configuration.
+- Catalog of 20 modules, their command declarations, settings, and event requirements.
+- Four subscription tiers with selectable module entitlements.
+- Entitlement-aware command discovery and help output.
+- Unit tests for policy processing and the product catalog.
 
-## Requirements
+## LINE connection requirements
 
-Python 3.11+. No third-party runtime dependencies for the initial core.
+To use the official Messaging API, create a LINE Official Account, then enable Messaging API for it. This creates the Messaging API channel and provides the channel credentials used by the service. The account setup uses a LINE Business ID (or eligible LINE account sign-in).
 
-## Install and run tests
+For a hosted SaaS, choose whether your platform operates one official bot account for all customers or supports customer-owned official accounts through a secure onboarding flow. Never ask customers to share personal account passwords or session cookies.
+
+## Important capability limits
+
+The official Messaging API supports group membership events and several group information endpoints. It does not expose a general kick-member endpoint, and membership events do not reliably identify the inviter. Unsupported moderation must be handled by notifying a human moderator.
+
+## Development
+
+Python 3.11+.
 
     python -m pip install -e .
     python -m unittest discover -s tests -v
 
-The policy engine is transport-independent. Connect an event source only after confirming that the integration is permitted by LINE's current terms and official API documentation.
+## Security
 
-## Runtime configuration
-
-Copy `.env.example` to `.env` and adjust the values for your deployment. The application reads these environment variables:
-
-- `LINE_GUARD_DB`: SQLite database path.
-- `LINE_GUARD_TRUSTED_ACTORS`: comma-separated trusted actor identifiers.
-- `LINE_GUARD_GROUPS`: comma-separated protected group identifiers; empty means all groups.
-- `LINE_GUARD_REVIEW_UNKNOWN_ACTORS`: whether unknown actor roles require review.
-- `LINE_GUARD_ALERT_UNTRUSTED_INVITES`: whether untrusted invitations generate alerts.
-
-The core does not load `.env` files automatically; provide environment variables through your shell or deployment platform. Notification callbacks are injected by the application and must not assume moderation capabilities that LINE does not officially expose.
-
-## Security principles
-
-- Keep secrets outside source control.
-- Never commit access tokens, session cookies, private keys, or personal account credentials.
-- Start in observe/review mode and test policy decisions before enabling any permitted action.
-- Keep an audit record for every event and decision.
+- Keep channel access tokens and channel secrets in a secrets manager or protected environment variables.
+- Validate LINE webhook signatures before processing events.
+- Deduplicate webhook deliveries by webhook event ID.
+- Enforce tenant and group isolation for every read/write.
+- Audit configuration changes and moderator actions.
+- Start with observe/review mode before enabling any officially supported side effects.
 
 ## Status
 
-Bootstrap foundation. No live LINE connection or group moderation action is implemented yet.
+The module catalog and subscription entitlement foundation are implemented. Live LINE webhook verification, official API client, durable multi-tenant storage, command handlers, dashboard, and billing are subsequent milestones.
