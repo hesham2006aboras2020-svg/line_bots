@@ -139,6 +139,8 @@ class GroupCommandService:
             if target == ctx.sender_id and parts[0] == "del" and parts[1] == "admin":
                 return "لا يمكنك إزالة صلاحيتك بهذه الطريقة.", "rejected"
             role = "admin" if parts[1] == "admin" else "trusted"
+            if role == "admin" and self.role_for(ctx.tenant_id, ctx.group_id, target) == "owner":
+                return "لا يمكن تغيير دور مالك المجموعة من خلال أمر المشرفين.", "owner_protected"
             with self._connect() as db:
                 if role == "admin":
                     if parts[0] == "add":
