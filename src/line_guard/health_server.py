@@ -30,8 +30,8 @@ def main() -> None:
     config = AppConfig.from_env()
     # Initialize durable storage before declaring the process healthy.
     HealthHandler.processor = build_processor(config)
-    host = os.getenv("LINE_GUARD_HEALTH_HOST", "127.0.0.1")
-    port = int(os.getenv("LINE_GUARD_HEALTH_PORT", "8080"))
+    host = "0.0.0.0"
+    port = int(os.getenv("PORT") or os.getenv("LINE_GUARD_HEALTH_PORT", "8080"))
     server = ThreadingHTTPServer((host, port), HealthHandler)
     try:
         server.serve_forever(poll_interval=0.5)
