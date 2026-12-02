@@ -20,8 +20,9 @@ Do not assume that a Messaging API bot can perform every moderation action avail
 
 Python 3.11+. No third-party runtime dependencies for the initial core.
 
-## Run tests
+## Install and run tests
 
+    python -m pip install -e .
     python -m unittest discover -s tests -v
 
 The policy engine is transport-independent. Connect an event source only after confirming that the integration is permitted by LINE's current terms and official API documentation.
