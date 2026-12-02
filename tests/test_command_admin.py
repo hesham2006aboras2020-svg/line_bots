@@ -41,6 +41,13 @@ class GroupCommandServiceTests(unittest.TestCase):
             ".settings", CommandContext("tenant-a", "another-group", "admin-1")
         ).authorized)
 
+    def test_admin_cannot_demote_or_overwrite_group_owner(self):
+        result = self.service.execute(".add admin @owner", CommandContext(
+            "tenant-a", "group-1", "admin-1", "owner-1"
+        ))
+        self.assertEqual(result.action, "owner_protected")
+        self.assertEqual(self.service.role_for("tenant-a", "group-1", "owner-1"), "owner")
+
     def test_mention_target_is_required_for_identity_changes(self):
         result = self.service.execute(".add white @someone", CommandContext(
             "tenant-a", "group-1", "admin-1"
