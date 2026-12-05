@@ -61,6 +61,7 @@ class PostgresPlatformStore:
         session_path: str | None = None,
         integration: str = "okline",
         external_account_ref: str | None = None,
+        session_storage_key: str | None = None,
     ) -> None:
         self._authorize(actor_id)
         if not all(
@@ -73,10 +74,10 @@ class PostgresPlatformStore:
                 """
                 INSERT INTO bot_accounts (
                     account_id, tenant_id, display_name, integration,
-                    session_path, external_account_ref
-                ) VALUES (%s, %s, %s, %s, %s, %s)
+                    session_storage_key, session_path, external_account_ref
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s)
                 """,
-                (account_id, tenant_id, display_name, integration, session_path, external_account_ref),
+                (account_id, tenant_id, display_name, integration, session_storage_key, session_path, external_account_ref),
             )
 
     def bind_group(
@@ -148,7 +149,7 @@ class PostgresPlatformStore:
             rows = db.execute(
                 """
                 SELECT account_id, tenant_id, display_name, integration,
-                       status, session_path, external_account_ref
+                       status, session_storage_key, session_path, external_account_ref
                 FROM bot_accounts ORDER BY created_at, account_id
                 """
             ).fetchall()
