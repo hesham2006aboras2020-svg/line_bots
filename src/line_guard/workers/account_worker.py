@@ -16,6 +16,7 @@ def build_account_runtime(
     database_path: str,
     api_factory: Callable[[str], Any],
     bot_factory: Callable[[Any], Any],
+    database_url: str | None = None,
 ):
     """Build one account's API, bot, registry, and command adapter."""
 
@@ -44,7 +45,7 @@ def build_account_runtime(
     api = api_factory(account["session_path"])
     bot = bot_factory(api)
 
-    commands = GroupCommandService(database_path)
+    commands = GroupCommandService(database_path, database_url=database_url)
     adapter = OkLineCommandAdapter(
         bot=bot,
         registry=registry,
@@ -98,6 +99,7 @@ def run_account_worker(
             database_path=database_path,
             api_factory=OkLine.from_tokens_file,
             bot_factory=Bot,
+            database_url=database_url,
         )
         bot.run(reconnect=False)
     finally:
