@@ -303,7 +303,10 @@ class PlatformStore:
             "account_id", "tenant_id", "display_name", "integration",
             "status", "session_path", "external_account_ref", "module_id", "module_enabled",
         )
-        return dict(zip(keys, row))
+        account = dict(zip(keys, row))
+        if account["module_enabled"] is not None:
+            account["module_enabled"] = bool(account["module_enabled"])
+        return account
 
     def list_accounts(self, actor_id: str) -> tuple[dict, ...]:
         self._authorize(actor_id)
@@ -323,7 +326,13 @@ class PlatformStore:
             "account_id", "tenant_id", "display_name", "integration",
             "status", "session_path", "external_account_ref", "module_id", "module_enabled",
         )
-        return tuple(dict(zip(keys, row)) for row in rows)
+        accounts = []
+        for row in rows:
+            account = dict(zip(keys, row))
+            if account["module_enabled"] is not None:
+                account["module_enabled"] = bool(account["module_enabled"])
+            accounts.append(account)
+        return tuple(accounts)
 
     def groups_for_account(
         self,
