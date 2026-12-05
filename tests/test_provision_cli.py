@@ -108,6 +108,7 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
         "--tenant-id", "tenant-1",
         "--display-name", "Test account",
         "--session-file", str(session_file),
+        "--module-id", "welcome",
     ])
 
     output = capsys.readouterr().out
@@ -117,6 +118,7 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
     assert FakeOkLine.instances[-1].closed is True
     assert captured["body"]["session"] == session_data
     assert captured["body"]["action"] == "register_account"
+    assert captured["body"]["module_id"] == "welcome"
     assert captured["headers"]["X-provision-token"] == "provision-token"
     assert "SUPABASE_SECRET_KEY" not in captured["body"]
     assert "tokens" not in output
