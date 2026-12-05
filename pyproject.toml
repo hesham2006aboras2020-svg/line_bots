@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Policy-driven monitoring foundation for authorized LINE group integrations"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["okline==2.7.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

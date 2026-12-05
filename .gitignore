@@ -10,3 +10,10 @@ venv/
 .coverage
 dist/
 build/
+
+# Runtime data and worker locks
+data/
+*.lock
+
+# Python package metadata
+*.egg-info/
