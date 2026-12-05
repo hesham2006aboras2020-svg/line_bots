@@ -14,6 +14,8 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from okline import OkLine
+
 
 _MAX_REQUEST_BYTES = 2_000_000
 
@@ -71,8 +73,6 @@ def _post_request(project_url: str, token: str, payload: dict) -> dict:
 
 def _validate_live_line_identity(session_path: Path, expected_mid: str) -> str:
     """Verify the saved session against LINE's live profile before provisioning."""
-    from okline import OkLine
-
     api = None
     try:
         api = OkLine.from_tokens_file(str(session_path))
