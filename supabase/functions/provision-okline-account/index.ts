@@ -36,15 +36,19 @@ Deno.serve(async (req: Request) => {
   const declaredLength = Number(req.headers.get("content-length") ?? "0");
   if (declaredLength > 2_000_000) return json({ error: "Request is too large." }, 413);
 
-  let body: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    body = await req.json();
+    parsed = await req.json();
   } catch {
     return json({ error: "Invalid JSON request." }, 400);
   }
-  if (new TextEncoder().encode(JSON.stringify(body)).length > 2_000_000) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return json({ error: "Invalid JSON request." }, 400);
+  }
+  if (new TextEncoder().encode(JSON.stringify(parsed)).length > 2_000_000) {
     return json({ error: "Request is too large." }, 413);
   }
+  const body = parsed as Record<string, unknown>;
 
   const actorId = typeof body.actor_id === "string" ? body.actor_id.trim() : "";
   if (!actorId || actorId.length > 128) return json({ error: "Invalid actor ID." }, 400);
@@ -114,24 +118,39 @@ Deno.serve(async (req: Request) => {
   if (!upload.ok) return json({ error: "Session upload failed." }, 502);
 
   const sessionPath = `/tmp/line_guard_sessions/${tenantId}/${accountId}/session.json`;
-  const insert = await fetch(`${base}/rest/v1/bot_accounts`, {
-    method: "POST",
-    headers: { ...headers, Prefer: "return=minimal" },
-    body: JSON.stringify({
-      account_id: accountId,
-      tenant_id: tenantId,
-      display_name: displayName,
-      integration: "okline",
-      session_storage_key: storageKey,
-      session_path: sessionPath,
-      external_account_ref: externalRef,
-    }),
-  });
+  let insert: Response | null = null;
+  try {
+    insert = await fetch(`${base}/rest/v1/bot_accounts`, {
+      method: "POST",
+      headers: { ...headers, Prefer: "return=minimal" },
+      body: JSON.stringify({
+        account_id: accountId,
+        tenant_id: tenantId,
+        display_name: displayName,
+        integration: "okline",
+        session_storage_key: storageKey,
+        session_path: sessionPath,
+        external_account_ref: externalRef,
+      }),
+    });
+  } catch {
+    insert = null;
+  }
 
-  if (!insert.ok) {
-    await fetch(storageUrl, { method: "DELETE", headers });
-    if (insert.status === 409) return json({ error: "Account ID already exists." }, 409);
-    return json({ error: "Account registration failed; uploaded session was rolled back." }, 502);
+  if (!insert || !insert.ok) {
+    let rolledBack = false;
+    try {
+      const deletion = await fetch(storageUrl, { method: "DELETE", headers });
+      rolledBack = deletion.ok;
+    } catch {
+      rolledBack = false;
+    }
+    if (insert?.status === 409) return json({ error: "Account ID already exists." }, 409);
+    return json({
+      error: rolledBack
+        ? "Account registration failed; uploaded session was rolled back."
+        : "Account registration failed and session cleanup needs attention.",
+    }, 502);
   }
 
   return json({ status: "registered", account_id: accountId, session_storage_key: storageKey });
