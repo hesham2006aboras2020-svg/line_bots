@@ -54,8 +54,8 @@ class FakeBot:
     def on_message(self, handler):
         self.handlers.append(handler)
 
-    def run(self, *, reconnect=True):
-        self.run_arguments = {"reconnect": reconnect}
+    def run(self, *, reconnect=True, keepalive=False):
+        self.run_arguments = {"reconnect": reconnect, "keepalive": keepalive}
         response = self.api.transport._send(
             "GET",
             "https://line-chrome-gw.line-apps.com/api/operation/receive",
@@ -125,7 +125,7 @@ def test_worker_loads_session_and_runs_bot(tmp_path, monkeypatch):
     assert FakeAPI.instances[0].closed is True
 
     assert len(FakeBot.instances) == 1
-    assert FakeBot.instances[0].run_arguments == {"reconnect": False}
+    assert FakeBot.instances[0].run_arguments == {"reconnect": True, "keepalive": True}
     assert len(FakeBot.instances[0].handlers) == 1
     store = PlatformStore(tmp_path / "platform.db")
     assert store.get_account("owner_1", "account_a")["status"] == "online"
