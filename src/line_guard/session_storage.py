@@ -7,6 +7,7 @@ session file to a private Supabase Storage bucket.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -132,7 +133,8 @@ class SessionFileSync:
         self.poll_interval = poll_interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._last_signature = self._signature()
+        initial_snapshot = self._stable_json_snapshot()
+        self._last_signature = initial_snapshot[1] if initial_snapshot else None
 
     def _signature(self) -> tuple[int, int] | None:
         try:
@@ -141,7 +143,7 @@ class SessionFileSync:
             return None
         return stat.st_mtime_ns, stat.st_size
 
-    def _stable_json_snapshot(self) -> tuple[bytes, tuple[int, int]] | None:
+    def _stable_json_snapshot(self) -> tuple[bytes, tuple[int, int, str]] | None:
         before = self._signature()
         if before is None:
             return None
@@ -156,7 +158,8 @@ class SessionFileSync:
             json.loads(content)
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
-        return content, after
+        digest = hashlib.sha256(content).hexdigest()
+        return content, (after[0], after[1], digest)
 
     def sync_once(self) -> bool:
         snapshot = self._stable_json_snapshot()
