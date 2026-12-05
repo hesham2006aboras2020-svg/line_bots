@@ -61,6 +61,11 @@ def build_account_runtime(
     return api, bot, adapter
 
 
+def run_bot_forever(bot: Any) -> None:
+    """Keep the LINE event stream alive and reconnect after transport drops."""
+    bot.run(keepalive=True)
+
+
 def run_account_worker(
     account_id: str,
     session_path: str,
@@ -196,7 +201,7 @@ def run_account_worker(
 
         current_stage = "entering_bot_run"
         print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
-        bot.run(reconnect=False)
+        run_bot_forever(bot)
     except Exception as exc:
         print(
             f"LINE_GUARD_WORKER failure_stage={current_stage} "
