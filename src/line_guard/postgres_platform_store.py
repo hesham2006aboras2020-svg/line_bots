@@ -133,7 +133,7 @@ class PostgresPlatformStore:
             row = db.execute(
                 """
                 SELECT account_id, tenant_id, display_name, integration,
-                       status, session_path, external_account_ref
+                       status, session_storage_key, session_path, external_account_ref
                 FROM bot_accounts WHERE account_id = %s
                 """,
                 (account_id,),
