@@ -143,3 +143,26 @@ def test_session_file_sync_skips_invalid_or_unstable_json(tmp_path):
 
     assert sync.sync_once() is False
     assert store.uploads == []
+
+
+def test_initial_session_upload_accepts_non_empty_json_object(tmp_path, monkeypatch):
+    path = tmp_path / "tokens.json"
+    path.write_text(json.dumps({"accessToken": "initial"}), encoding="utf-8")
+    store = SupabaseSessionObjectStore("https://project.supabase.co", "server-secret")
+    uploaded = []
+    monkeypatch.setattr(store, "upload_bytes", lambda key, data: uploaded.append((key, data)))
+
+    store.upload_file("tenant/account/tokens.json", path)
+
+    assert uploaded == [("tenant/account/tokens.json", path.read_bytes())]
+
+
+@pytest.mark.parametrize("content", ["", "{", "[]", "null", ""]) 
+def test_initial_session_upload_rejects_invalid_or_empty_json(tmp_path, monkeypatch, content):
+    path = tmp_path / "tokens.json"
+    path.write_text(content, encoding="utf-8")
+    store = SupabaseSessionObjectStore("https://project.supabase.co", "server-secret")
+    monkeypatch.setattr(store, "upload_bytes", lambda key, data: pytest.fail("must not upload"))
+
+    with pytest.raises(SessionStorageError, match="JSON|object"):
+        store.upload_file("tenant/account/tokens.json", path)
