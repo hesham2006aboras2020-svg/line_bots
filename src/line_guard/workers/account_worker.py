@@ -1,4 +1,3 @@
-
 """Isolated runtime for one LINE account."""
 
 import os
@@ -8,7 +7,7 @@ from typing import Any, Callable
 from ..accounts import BotAccount, BotRegistry, BotStatus
 from ..adapters.okline_adapter import OkLineCommandAdapter
 from ..command_admin import GroupCommandService
-from ..platform_store import PlatformStore
+from ..store_factory import create_platform_store
 
 
 def build_account_runtime(
@@ -72,8 +71,9 @@ def run_account_worker(
         "LINE_GUARD_DB",
         "data/line_guard.sqlite3",
     )
+    database_url = os.environ.get("LINE_GUARD_DATABASE_URL", "").strip() or None
 
-    store = PlatformStore(database_path)
+    store = create_platform_store(database_path, database_url)
     account = store.get_worker_account(account_id)
 
     stored_path = Path(account["session_path"]).expanduser().resolve()
