@@ -125,7 +125,7 @@ def test_worker_loads_session_and_runs_bot(tmp_path, monkeypatch):
     assert FakeAPI.instances[0].closed is True
 
     assert len(FakeBot.instances) == 1
-    assert FakeBot.instances[0].run_arguments == {"reconnect": True, "keepalive": True}
+    assert FakeBot.instances[0].run_arguments == {"reconnect": True, "keepalive": False}
     assert len(FakeBot.instances[0].handlers) == 1
     store = PlatformStore(tmp_path / "platform.db")
     assert store.get_account("owner_1", "account_a")["status"] == "online"
