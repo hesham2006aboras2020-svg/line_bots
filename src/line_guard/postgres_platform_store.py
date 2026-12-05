@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from .modules import MODULES
 
 
 
@@ -101,6 +104,78 @@ class PostgresPlatformStore:
                 (tenant_id, group_id, account_id, purpose),
             )
 
+    def assign_module(
+        self,
+        actor_id: str,
+        tenant_id: str,
+        account_id: str,
+        module_id: str,
+        settings: dict | None = None,
+        enabled: bool = True,
+    ) -> None:
+        self._authorize(actor_id)
+        valid_modules = {module.id for module in MODULES}
+        if module_id not in valid_modules:
+            raise ValueError("Unknown module ID.")
+        if not tenant_id.strip() or not account_id.strip():
+            raise ValueError("Tenant and account IDs are required.")
+        if settings is not None and not isinstance(settings, dict):
+            raise TypeError("Module settings must be a dictionary.")
+        encoded_settings = json.dumps(settings or {}, separators=(",", ":"))
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO bot_module_assignments
+                    (account_id, tenant_id, module_id, enabled, settings)
+                VALUES (%s, %s, %s, %s, %s::jsonb)
+                ON CONFLICT (account_id) DO UPDATE SET
+                    tenant_id = EXCLUDED.tenant_id,
+                    module_id = EXCLUDED.module_id,
+                    enabled = EXCLUDED.enabled,
+                    settings = EXCLUDED.settings,
+                    updated_at = NOW()
+                """,
+                (account_id, tenant_id, module_id, enabled, encoded_settings),
+            )
+
+    def unassign_module(self, actor_id: str, account_id: str) -> None:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            db.execute(
+                "DELETE FROM bot_module_assignments WHERE account_id = %s",
+                (account_id,),
+            )
+
+    def list_module_assignments(self, actor_id: str, tenant_id: str) -> tuple[dict[str, Any], ...]:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT a.account_id, a.tenant_id, a.module_id, a.enabled,
+                       a.settings, b.display_name, b.status
+                FROM bot_module_assignments a
+                JOIN bot_accounts b ON b.account_id = a.account_id
+                WHERE a.tenant_id = %s
+                ORDER BY a.module_id
+                """,
+                (tenant_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def set_module_enabled(self, actor_id: str, account_id: str, enabled: bool) -> None:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                UPDATE bot_module_assignments
+                SET enabled = %s, updated_at = NOW()
+                WHERE account_id = %s
+                """,
+                (enabled, account_id),
+            )
+            if cursor.rowcount == 0:
+                raise KeyError("Module assignment not found.")
+
     def set_status(self, actor_id: str, account_id: str, status: str) -> None:
         self._authorize(actor_id)
         if status not in {"online", "offline", "degraded", "disabled"}:
@@ -133,9 +208,12 @@ class PostgresPlatformStore:
         with self._connect() as db:
             row = db.execute(
                 """
-                SELECT account_id, tenant_id, display_name, integration,
-                       status, session_storage_key, session_path, external_account_ref
-                FROM bot_accounts WHERE account_id = %s
+                SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
+                       b.status, b.session_storage_key, b.session_path,
+                       b.external_account_ref, a.module_id
+                FROM bot_accounts b
+                LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
+                WHERE b.account_id = %s
                 """,
                 (account_id,),
             ).fetchone()
@@ -148,9 +226,12 @@ class PostgresPlatformStore:
         with self._connect() as db:
             rows = db.execute(
                 """
-                SELECT account_id, tenant_id, display_name, integration,
-                       status, session_storage_key, session_path, external_account_ref
-                FROM bot_accounts ORDER BY created_at, account_id
+                SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
+                       b.status, b.session_storage_key, b.session_path,
+                       b.external_account_ref, a.module_id
+                FROM bot_accounts b
+                LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
+                ORDER BY b.created_at, b.account_id
                 """
             ).fetchall()
         return tuple(dict(row) for row in rows)
