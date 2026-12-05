@@ -144,3 +144,62 @@ def test_two_accounts_cannot_access_each_others_groups(tmp_path):
     bot_a.handlers[0](cross_context)
 
     assert cross_context.replies == []
+
+
+
+def test_specialized_module_does_not_run_master_commands(tmp_path):
+    registry = BotRegistry()
+    registry.register(BotAccount("account_welcome", "tenant_a", "Welcome"))
+    registry.bind_group("tenant_a", "group_a", "account_welcome")
+    commands = GroupCommandService(tmp_path / "module.db")
+    commands.bootstrap_owner("tenant_a", "group_a", "owner_a")
+
+    bot = FakeBot()
+    adapter = OkLineCommandAdapter(
+        bot, registry, commands, "tenant_a", "account_welcome",
+        module_id="welcome", module_enabled=True,
+    )
+    adapter.attach()
+    ctx = FakeContext(".ping", "owner_a", "group_a")
+    bot.handlers[0](ctx)
+
+    assert ctx.replies == []
+
+
+def test_disabled_module_does_not_process_messages(tmp_path):
+    registry = BotRegistry()
+    registry.register(BotAccount("account_master", "tenant_a", "Master"))
+    registry.bind_group("tenant_a", "group_a", "account_master")
+    commands = GroupCommandService(tmp_path / "disabled.db")
+    commands.bootstrap_owner("tenant_a", "group_a", "owner_a")
+
+    bot = FakeBot()
+    adapter = OkLineCommandAdapter(
+        bot, registry, commands, "tenant_a", "account_master",
+        module_id="master_control", module_enabled=False,
+    )
+    adapter.attach()
+    ctx = FakeContext(".ping", "owner_a", "group_a")
+    bot.handlers[0](ctx)
+
+    assert ctx.replies == []
+
+
+def test_master_control_module_handles_platform_commands(tmp_path):
+    registry = BotRegistry()
+    registry.register(BotAccount("account_master", "tenant_a", "Master"))
+    registry.bind_group("tenant_a", "group_a", "account_master")
+    commands = GroupCommandService(tmp_path / "master.db")
+    commands.bootstrap_owner("tenant_a", "group_a", "owner_a")
+
+    bot = FakeBot()
+    adapter = OkLineCommandAdapter(
+        bot, registry, commands, "tenant_a", "account_master",
+        module_id="master_control", module_enabled=True,
+    )
+    adapter.attach()
+    ctx = FakeContext(".ping", "owner_a", "group_a")
+    bot.handlers[0](ctx)
+
+    assert len(ctx.replies) == 1
+    assert ctx.replies[0].startswith("pong:")
