@@ -288,7 +288,7 @@ class PlatformStore:
                 """
                 SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
                        b.status, b.session_path, b.external_account_ref,
-                       a.module_id
+                       a.module_id, a.enabled AS module_enabled
                 FROM bot_accounts b
                 LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
                 WHERE b.account_id = ?
@@ -301,7 +301,7 @@ class PlatformStore:
 
         keys = (
             "account_id", "tenant_id", "display_name", "integration",
-            "status", "session_path", "external_account_ref", "module_id",
+            "status", "session_path", "external_account_ref", "module_id", "module_enabled",
         )
         return dict(zip(keys, row))
 
