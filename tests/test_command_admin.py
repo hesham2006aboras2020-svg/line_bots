@@ -68,3 +68,12 @@ class GroupCommandServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_postgres_backend_configuration_is_lazy():
+    service = GroupCommandService(
+        database_url="postgresql://user:pass@localhost/database"
+    )
+    assert service.uses_postgres
+    assert service.database_url.endswith("/database")
