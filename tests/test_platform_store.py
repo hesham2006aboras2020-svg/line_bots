@@ -138,3 +138,15 @@ def test_module_assignment_requires_platform_owner(tmp_path):
 
     with pytest.raises(PermissionError):
         store.assign_module("intruder", "tenant_a", "account_a", "guardian")
+
+
+
+def test_account_listing_exposes_assigned_module_state(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    store.bootstrap_owner("owner_1")
+    store.register_account("owner_1", "account_a", "tenant_a", "A")
+    store.assign_module("owner_1", "tenant_a", "account_a", "guardian", enabled=False)
+
+    account = store.list_accounts("owner_1")[0]
+    assert account["module_id"] == "guardian"
+    assert account["module_enabled"] is False
