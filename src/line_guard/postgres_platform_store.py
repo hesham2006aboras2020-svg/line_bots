@@ -228,7 +228,7 @@ class PostgresPlatformStore:
                 """
                 SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
                        b.status, b.session_storage_key, b.session_path,
-                       b.external_account_ref, a.module_id
+                       b.external_account_ref, a.module_id, a.enabled AS module_enabled
                 FROM bot_accounts b
                 LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
                 ORDER BY b.created_at, b.account_id
