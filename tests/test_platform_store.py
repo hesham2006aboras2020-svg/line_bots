@@ -87,7 +87,7 @@ def test_account_status_update(tmp_path):
 def test_account_module_assignment_is_one_to_one_and_persistent(tmp_path):
     store = PlatformStore(tmp_path / "platform.db")
     store.bootstrap_owner("owner_1")
-    store.register_account("owner_1", "account_guard", "tenant_a", "Guardian")
+    store.register_account("owner_1", "account_guard", "tenant_a", "Guardian", "/sessions/guardian.json")
     store.register_account("owner_1", "account_welcome", "tenant_a", "Welcome")
 
     store.assign_module(
