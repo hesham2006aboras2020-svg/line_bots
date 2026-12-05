@@ -16,6 +16,7 @@ class CommandContext:
     group_id: str
     sender_id: str
     mention_target_id: str | None = None
+    module_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
