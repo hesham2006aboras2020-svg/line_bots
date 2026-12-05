@@ -1,0 +1,220 @@
+"""PostgreSQL-backed platform metadata store for hosted deployments."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+
+class PostgresPlatformStore:
+    """PlatformStore-compatible repository backed by Supabase PostgreSQL.
+
+    Schema creation is managed by versioned Supabase migrations, not at runtime.
+    """
+
+    def __init__(self, database_url: str) -> None:
+        if not database_url or not database_url.strip():
+            raise ValueError("PostgreSQL connection URL is required.")
+        self.database_url = database_url
+
+    def _connect(self):
+        return psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=10)
+
+    def bootstrap_owner(self, owner_user_id: str) -> None:
+        if not owner_user_id.strip():
+            raise ValueError("Platform owner ID is required.")
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO platform_control (id, owner_user_id) VALUES (1, %s) "
+                "ON CONFLICT (id) DO NOTHING",
+                (owner_user_id,),
+            )
+            row = db.execute(
+                "SELECT owner_user_id FROM platform_control WHERE id = 1"
+            ).fetchone()
+            if row["owner_user_id"] != owner_user_id:
+                raise PermissionError("Platform owner is already configured.")
+
+    def is_platform_owner(self, user_id: str) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT 1 FROM platform_control WHERE id = 1 AND owner_user_id = %s",
+                (user_id,),
+            ).fetchone()
+        return row is not None
+
+    def _authorize(self, actor_id: str) -> None:
+        if not self.is_platform_owner(actor_id):
+            raise PermissionError("Platform owner permission required.")
+
+    def register_account(
+        self,
+        actor_id: str,
+        account_id: str,
+        tenant_id: str,
+        display_name: str,
+        session_path: str | None = None,
+        integration: str = "okline",
+        external_account_ref: str | None = None,
+    ) -> None:
+        self._authorize(actor_id)
+        if not all(
+            isinstance(value, str) and value.strip()
+            for value in (account_id, tenant_id, display_name)
+        ):
+            raise ValueError("Account ID, tenant ID, and display name are required.")
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO bot_accounts (
+                    account_id, tenant_id, display_name, integration,
+                    session_path, external_account_ref
+                ) VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (account_id, tenant_id, display_name, integration, session_path, external_account_ref),
+            )
+
+    def bind_group(
+        self,
+        actor_id: str,
+        tenant_id: str,
+        group_id: str,
+        account_id: str,
+        purpose: str = "protection",
+    ) -> None:
+        self._authorize(actor_id)
+        if not group_id.strip():
+            raise ValueError("Group ID is required.")
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO platform_group_bindings
+                    (tenant_id, group_id, account_id, purpose)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (tenant_id, group_id, account_id, purpose),
+            )
+
+    def set_status(self, actor_id: str, account_id: str, status: str) -> None:
+        self._authorize(actor_id)
+        if status not in {"online", "offline", "degraded", "disabled"}:
+            raise ValueError("Invalid account status.")
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                UPDATE bot_accounts
+                SET status = %s, updated_at = NOW()
+                WHERE account_id = %s
+                """,
+                (status, account_id),
+            )
+            if cursor.rowcount == 0:
+                raise KeyError("Bot account not found.")
+
+    def get_account(self, actor_id: str, account_id: str) -> dict[str, Any]:
+        self._authorize(actor_id)
+        return self._read_account(account_id)
+
+    def get_worker_account(self, account_id: str) -> dict[str, Any]:
+        account = self._read_account(account_id)
+        if account["status"] == "disabled":
+            raise PermissionError("Disabled account cannot start.")
+        if not account["session_path"]:
+            raise ValueError("Account session path is not configured.")
+        return account
+
+    def _read_account(self, account_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute(
+                """
+                SELECT account_id, tenant_id, display_name, integration,
+                       status, session_path, external_account_ref
+                FROM bot_accounts WHERE account_id = %s
+                """,
+                (account_id,),
+            ).fetchone()
+        if row is None:
+            raise KeyError("Bot account not found.")
+        return dict(row)
+
+    def list_accounts(self, actor_id: str) -> tuple[dict[str, Any], ...]:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT account_id, tenant_id, display_name, integration,
+                       status, session_path, external_account_ref
+                FROM bot_accounts ORDER BY created_at, account_id
+                """
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def groups_for_account(
+        self, actor_id: str, tenant_id: str, account_id: str
+    ) -> tuple[str, ...]:
+        self._authorize(actor_id)
+        return self.worker_groups(tenant_id, account_id)
+
+    def save_worker_state(
+        self,
+        account_id: str,
+        worker_status: str,
+        restart_attempts: int = 0,
+        next_restart_at: float | None = None,
+        last_exit_code: int | None = None,
+    ) -> None:
+        if worker_status not in {"stopped", "running", "restarting", "failed"}:
+            raise ValueError("Invalid worker status.")
+        if restart_attempts < 0:
+            raise ValueError("Restart attempts cannot be negative.")
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO worker_runtime_state (
+                    account_id, worker_status, restart_attempts,
+                    next_restart_at, last_exit_code, updated_at
+                ) VALUES (%s, %s, %s, %s, %s, NOW())
+                ON CONFLICT (account_id) DO UPDATE SET
+                    worker_status = EXCLUDED.worker_status,
+                    restart_attempts = EXCLUDED.restart_attempts,
+                    next_restart_at = EXCLUDED.next_restart_at,
+                    last_exit_code = EXCLUDED.last_exit_code,
+                    updated_at = NOW()
+                """,
+                (account_id, worker_status, restart_attempts, next_restart_at, last_exit_code),
+            )
+
+    def get_worker_state(self, account_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute(
+                """
+                SELECT account_id, worker_status, restart_attempts,
+                       next_restart_at, last_exit_code, updated_at
+                FROM worker_runtime_state WHERE account_id = %s
+                """,
+                (account_id,),
+            ).fetchone()
+        if row is None:
+            return {
+                "account_id": account_id,
+                "worker_status": "stopped",
+                "restart_attempts": 0,
+                "next_restart_at": None,
+                "last_exit_code": None,
+                "updated_at": None,
+            }
+        return dict(row)
+
+    def worker_groups(self, tenant_id: str, account_id: str) -> tuple[str, ...]:
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT group_id FROM platform_group_bindings
+                WHERE tenant_id = %s AND account_id = %s
+                ORDER BY group_id
+                """,
+                (tenant_id, account_id),
+            ).fetchall()
+        return tuple(row["group_id"] for row in rows)
