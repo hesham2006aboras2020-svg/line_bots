@@ -110,13 +110,38 @@ def main(argv: list[str] | None = None) -> int:
             print("Local LINE session must contain a non-empty JSON object.", file=sys.stderr)
             return 2
 
+        required_session_fields = ("accessToken", "refreshToken", "certificate", "mid", "e2ee")
+        missing_session_fields = [
+            name for name in required_session_fields
+            if name not in session or session[name] in (None, "")
+        ]
+        if missing_session_fields:
+            print(
+                "Local LINE session is missing required fields: "
+                + ", ".join(missing_session_fields),
+                file=sys.stderr,
+            )
+            return 2
+
+        line_mid = session.get("mid")
+        if not isinstance(line_mid, str) or not line_mid.strip() or len(line_mid) > 128:
+            print("Local LINE session contains an invalid MID.", file=sys.stderr)
+            return 2
+        if not isinstance(session.get("e2ee"), dict):
+            print("Local LINE session contains invalid E2EE metadata.", file=sys.stderr)
+            return 2
+
+        if args.external_account_ref and args.external_account_ref != line_mid:
+            print("External account reference does not match the MID in the local session.", file=sys.stderr)
+            return 2
+
         payload = {
             "action": "register_account",
             "actor_id": args.actor_id,
             "account_id": args.account_id,
             "tenant_id": args.tenant_id,
             "display_name": args.display_name,
-            "external_account_ref": args.external_account_ref,
+            "external_account_ref": line_mid,
             "session": session,
         }
 
