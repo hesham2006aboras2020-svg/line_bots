@@ -87,6 +87,8 @@ def run_account_worker(
     if stop_event.is_set():
         return
 
+    from okline import Bot, OkLine
+
     session_sync = None
     if database_url:
         storage_key = account.get("session_storage_key")
@@ -112,8 +114,6 @@ def run_account_worker(
             stored_path,
         )
         session_sync.start()
-
-    from okline import Bot, OkLine
 
     api = None
     try:
