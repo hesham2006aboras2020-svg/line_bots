@@ -61,7 +61,7 @@ class AuditLog:
             event.event_type.value,
             event.actor_id,
             event.target_id,
-            event.occurred_at.isoformat(),
+            event.occurred_at if self.uses_postgres else event.occurred_at.isoformat(),
             metadata,
             decision.action.value,
             decision.reason,
