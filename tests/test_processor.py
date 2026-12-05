@@ -58,3 +58,20 @@ class EventProcessorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+    def test_postgres_audit_backend_configuration_is_lazy(self):
+        from line_guard.config import AppConfig
+        from line_guard.runtime import build_processor
+
+        config = AppConfig(
+            database_path=Path(":memory:"),
+            database_url="postgresql://user:pass@localhost/database",
+        )
+        processor = build_processor(config)
+        self.assertTrue(processor.audit_log.uses_postgres)
+        self.assertEqual(
+            processor.audit_log.database_url,
+            "postgresql://user:pass@localhost/database",
+        )
