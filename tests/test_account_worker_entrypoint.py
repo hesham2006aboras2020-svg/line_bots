@@ -56,11 +56,13 @@ class FakeBot:
 
     def run(self, *, reconnect=True):
         self.run_arguments = {"reconnect": reconnect}
-        self.api.transport._send(
+        response = self.api.transport._send(
             "GET",
             "https://line-chrome-gw.line-apps.com/api/operation/receive",
             stream=True,
         )
+        if response.status_code != 200:
+            raise RuntimeError(f"SSE open failed: HTTP {response.status_code}")
 
 
 def prepare_database(tmp_path, monkeypatch, status="offline"):
@@ -136,7 +138,8 @@ def test_worker_keeps_account_degraded_when_sse_open_fails(tmp_path, monkeypatch
     FakeAPI.sse_status_code = 503
 
     try:
-        run_account_worker("account_a", session_path, FakeStopEvent())
+        with pytest.raises(RuntimeError, match="SSE open failed"):
+            run_account_worker("account_a", session_path, FakeStopEvent())
         store = PlatformStore(tmp_path / "platform.db")
         assert store.get_account("owner_1", "account_a")["status"] == "degraded"
     finally:
@@ -146,7 +149,11 @@ def test_worker_keeps_account_degraded_when_sse_open_fails(tmp_path, monkeypatch
 def test_worker_rejects_live_identity_mismatch(tmp_path, monkeypatch):
     session_path = prepare_database(tmp_path, monkeypatch)
     install_fake_okline(monkeypatch)
-    FakeAPI.get_profile = lambda self: {"mid": "different-line-account"}
+    monkeypatch.setattr(
+        FakeAPI,
+        "get_profile",
+        lambda self: {"mid": "different-line-account"},
+    )
 
     with pytest.raises(RuntimeError, match="identity"):
         run_account_worker("account_a", session_path, FakeStopEvent())
