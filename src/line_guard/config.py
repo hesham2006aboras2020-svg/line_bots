@@ -24,13 +24,16 @@ def _read_bool(value: str, *, name: str) -> bool:
 @dataclass(frozen=True, slots=True)
 class AppConfig:
     database_path: Path = Path("data/line_guard.sqlite3")
+    database_url: str | None = None
     policy: GuardPolicy = field(default_factory=GuardPolicy)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "AppConfig":
         source = os.environ if environ is None else environ
+        database_url = source.get("LINE_GUARD_DATABASE_URL", "").strip() or None
         return cls(
             database_path=Path(source.get("LINE_GUARD_DB", "data/line_guard.sqlite3")),
+            database_url=database_url,
             policy=GuardPolicy(
                 trusted_actor_ids=_csv_set(source.get("LINE_GUARD_TRUSTED_ACTORS", "")),
                 protected_group_ids=_csv_set(source.get("LINE_GUARD_GROUPS", "")),
