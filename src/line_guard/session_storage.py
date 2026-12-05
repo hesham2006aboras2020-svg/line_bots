@@ -105,7 +105,22 @@ class SupabaseSessionObjectStore:
                 temporary.unlink()
 
     def upload_file(self, key: str, source: str | Path) -> None:
-        self.upload_bytes(key, Path(source).read_bytes())
+        """Provision the first durable copy of a local OkLine JSON session."""
+        path = Path(source)
+        if not path.is_file():
+            raise FileNotFoundError("Local LINE session file was not found.")
+        try:
+            content = path.read_bytes()
+            payload = json.loads(content)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            raise SessionStorageError(
+                "Local LINE session must be a readable JSON file."
+            ) from None
+        if not isinstance(payload, dict) or not payload:
+            raise SessionStorageError(
+                "Local LINE session must contain a non-empty JSON object."
+            )
+        self.upload_bytes(key, content)
 
 
 class SessionFileSync:
