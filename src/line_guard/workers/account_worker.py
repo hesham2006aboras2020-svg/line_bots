@@ -53,6 +53,8 @@ def build_account_runtime(
         commands=commands,
         tenant_id=account["tenant_id"],
         account_id=account["account_id"],
+        module_id=account.get("module_id"),
+        module_enabled=account.get("module_enabled"),
     )
     adapter.attach()
 
