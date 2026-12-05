@@ -1,8 +1,11 @@
 
 """Persistent platform ownership, account metadata, and group bindings."""
 
+import json
 import sqlite3
 from pathlib import Path
+
+from .modules import MODULES
 
 
 class PlatformStore:
@@ -52,6 +55,20 @@ class PlatformStore:
 
                 CREATE INDEX IF NOT EXISTS idx_platform_bindings_account
                 ON platform_group_bindings (tenant_id, account_id);
+
+                CREATE TABLE IF NOT EXISTS bot_module_assignments (
+                    account_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    module_id TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    settings TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (tenant_id, module_id),
+                    FOREIGN KEY (tenant_id, account_id)
+                        REFERENCES bot_accounts (tenant_id, account_id)
+                        ON DELETE CASCADE
+                );
 
                 CREATE TABLE IF NOT EXISTS worker_runtime_state (
                     account_id TEXT PRIMARY KEY,
@@ -149,6 +166,88 @@ class PlatformStore:
                 (tenant_id, group_id, account_id, purpose),
             )
 
+    def assign_module(
+        self,
+        actor_id: str,
+        tenant_id: str,
+        account_id: str,
+        module_id: str,
+        settings: dict | None = None,
+        enabled: bool = True,
+    ) -> None:
+        self._authorize(actor_id)
+        valid_modules = {module.id for module in MODULES}
+        if module_id not in valid_modules:
+            raise ValueError("Unknown module ID.")
+        if not tenant_id.strip() or not account_id.strip():
+            raise ValueError("Tenant and account IDs are required.")
+        if settings is not None and not isinstance(settings, dict):
+            raise TypeError("Module settings must be a dictionary.")
+        encoded_settings = json.dumps(settings or {}, separators=(",", ":"))
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO bot_module_assignments
+                    (account_id, tenant_id, module_id, enabled, settings)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    tenant_id = excluded.tenant_id,
+                    module_id = excluded.module_id,
+                    enabled = excluded.enabled,
+                    settings = excluded.settings,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (account_id, tenant_id, module_id, int(enabled), encoded_settings),
+            )
+
+    def unassign_module(self, actor_id: str, account_id: str) -> None:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            db.execute(
+                "DELETE FROM bot_module_assignments WHERE account_id = ?",
+                (account_id,),
+            )
+
+    def list_module_assignments(self, actor_id: str, tenant_id: str) -> tuple[dict, ...]:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            rows = db.execute(
+                """
+                SELECT a.account_id, a.tenant_id, a.module_id, a.enabled,
+                       a.settings, b.display_name, b.status
+                FROM bot_module_assignments a
+                JOIN bot_accounts b ON b.account_id = a.account_id
+                WHERE a.tenant_id = ?
+                ORDER BY a.module_id
+                """,
+                (tenant_id,),
+            ).fetchall()
+        keys = (
+            "account_id", "tenant_id", "module_id", "enabled",
+            "settings", "display_name", "status",
+        )
+        result = []
+        for row in rows:
+            item = dict(zip(keys, row))
+            item["enabled"] = bool(item["enabled"])
+            item["settings"] = json.loads(item["settings"])
+            result.append(item)
+        return tuple(result)
+
+    def set_module_enabled(self, actor_id: str, account_id: str, enabled: bool) -> None:
+        self._authorize(actor_id)
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                UPDATE bot_module_assignments
+                SET enabled = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE account_id = ?
+                """,
+                (int(enabled), account_id),
+            )
+            if cursor.rowcount == 0:
+                raise KeyError("Module assignment not found.")
+
     def set_status(self, actor_id: str, account_id: str, status: str) -> None:
         self._authorize(actor_id)
         allowed = {"online", "offline", "degraded", "disabled"}
@@ -187,9 +286,12 @@ class PlatformStore:
         with self._connect() as db:
             row = db.execute(
                 """
-                SELECT account_id, tenant_id, display_name, integration,
-                       status, session_path, external_account_ref
-                FROM bot_accounts WHERE account_id = ?
+                SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
+                       b.status, b.session_path, b.external_account_ref,
+                       a.module_id, a.enabled AS module_enabled
+                FROM bot_accounts b
+                LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
+                WHERE b.account_id = ?
                 """,
                 (account_id,),
             ).fetchone()
@@ -199,26 +301,38 @@ class PlatformStore:
 
         keys = (
             "account_id", "tenant_id", "display_name", "integration",
-            "status", "session_path", "external_account_ref",
+            "status", "session_path", "external_account_ref", "module_id", "module_enabled",
         )
-        return dict(zip(keys, row))
+        account = dict(zip(keys, row))
+        if account["module_enabled"] is not None:
+            account["module_enabled"] = bool(account["module_enabled"])
+        return account
 
     def list_accounts(self, actor_id: str) -> tuple[dict, ...]:
         self._authorize(actor_id)
         with self._connect() as db:
             rows = db.execute(
                 """
-                SELECT account_id, tenant_id, display_name, integration,
-                       status, session_path, external_account_ref
-                FROM bot_accounts ORDER BY created_at, account_id
+                SELECT b.account_id, b.tenant_id, b.display_name, b.integration,
+                       b.status, b.session_path, b.external_account_ref,
+                       a.module_id, a.enabled AS module_enabled
+                FROM bot_accounts b
+                LEFT JOIN bot_module_assignments a ON a.account_id = b.account_id
+                ORDER BY b.created_at, b.account_id
                 """
             ).fetchall()
 
         keys = (
             "account_id", "tenant_id", "display_name", "integration",
-            "status", "session_path", "external_account_ref",
+            "status", "session_path", "external_account_ref", "module_id", "module_enabled",
         )
-        return tuple(dict(zip(keys, row)) for row in rows)
+        accounts = []
+        for row in rows:
+            account = dict(zip(keys, row))
+            if account["module_enabled"] is not None:
+                account["module_enabled"] = bool(account["module_enabled"])
+            accounts.append(account)
+        return tuple(accounts)
 
     def groups_for_account(
         self,

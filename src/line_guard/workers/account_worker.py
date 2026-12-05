@@ -53,10 +53,17 @@ def build_account_runtime(
         commands=commands,
         tenant_id=account["tenant_id"],
         account_id=account["account_id"],
+        module_id=account.get("module_id"),
+        module_enabled=account.get("module_enabled"),
     )
     adapter.attach()
 
     return api, bot, adapter
+
+
+def run_bot_forever(bot: Any) -> None:
+    """Keep the LINE event stream alive and reconnect after transport drops."""
+    bot.run()
 
 
 def run_account_worker(
@@ -66,9 +73,13 @@ def run_account_worker(
 ) -> None:
     """Load and run one account in its own operating-system process."""
 
+    current_stage = "worker_entered"
+    print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
     if stop_event.is_set():
         return
 
+    current_stage = "opening_platform_store"
+    print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
     database_path = os.environ.get(
         "LINE_GUARD_DB",
         "data/line_guard.sqlite3",
@@ -76,7 +87,11 @@ def run_account_worker(
     database_url = os.environ.get("LINE_GUARD_DATABASE_URL", "").strip() or None
 
     store = create_platform_store(database_path, database_url)
+    current_stage = "loading_account_record"
+    print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
     account = store.get_worker_account(account_id)
+    current_stage = "account_record_loaded"
+    print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
 
     stored_path = Path(account["session_path"]).expanduser().resolve()
     supplied_path = Path(session_path).expanduser().resolve()
@@ -93,6 +108,8 @@ def run_account_worker(
     api = None
     try:
         if database_url:
+            current_stage = "downloading_session_from_supabase"
+            print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
             storage_key = account.get("session_storage_key")
             project_url = os.environ.get("SUPABASE_URL", "").strip()
             secret_key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
@@ -110,13 +127,23 @@ def run_account_worker(
                 bucket=bucket,
             )
             session_store.download(storage_key, stored_path)
+            current_stage = "session_downloaded"
+            print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
             session_sync = SessionFileSync(
                 session_store,
                 storage_key,
                 stored_path,
             )
             session_sync.start()
+            current_stage = "session_sync_started"
+            print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
 
+        owner_id = os.environ.get("LINE_GUARD_OWNER_ID", "").strip()
+        if owner_id:
+            store.set_status(owner_id, account_id, "degraded")
+
+        current_stage = "building_okline_runtime"
+        print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
         api, bot, _adapter = build_account_runtime(
             account=account,
             groups=store.worker_groups(
@@ -128,7 +155,66 @@ def run_account_worker(
             bot_factory=Bot,
             database_url=database_url,
         )
-        bot.run(reconnect=False)
+
+        current_stage = "requesting_line_profile"
+        print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
+        profile = api.get_profile()
+        current_stage = "line_profile_received"
+        print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
+        expected_mid = account.get("external_account_ref")
+        live_mid = profile.get("mid") if isinstance(profile, dict) else None
+        if (
+            not isinstance(expected_mid, str)
+            or not expected_mid.strip()
+            or not isinstance(live_mid, str)
+            or live_mid.strip() != expected_mid.strip()
+        ):
+            raise RuntimeError(
+                "Live LINE identity does not match the registered account."
+            )
+
+        if owner_id:
+            from okline import endpoints as ep
+
+            original_send = api.transport._send
+            sse_path = "/" + ep.SPECIAL_ENDPOINTS["operation.receive"]
+
+            def mark_sse_readiness(method, url, **kwargs):
+                if (
+                    method.upper() == "GET"
+                    and kwargs.get("stream")
+                    and url.split("?", 1)[0].endswith(sse_path)
+                ):
+                    print("LINE_GUARD_WORKER stage=sse_request_started", flush=True)
+                response = original_send(method, url, **kwargs)
+                if (
+                    method.upper() == "GET"
+                    and kwargs.get("stream")
+                    and url.split("?", 1)[0].endswith(sse_path)
+                    and response.status_code == 200
+                ):
+                    print("LINE_GUARD_WORKER stage=sse_http_200", flush=True)
+                    store.set_status(owner_id, account_id, "online")
+                return response
+
+            api.transport._send = mark_sse_readiness
+
+        current_stage = "entering_bot_run"
+        print(f"LINE_GUARD_WORKER stage={current_stage}", flush=True)
+        run_bot_forever(bot)
+    except Exception as exc:
+        print(
+            f"LINE_GUARD_WORKER failure_stage={current_stage} "
+            f"exception_type={type(exc).__name__}",
+            flush=True,
+        )
+        owner_id = os.environ.get("LINE_GUARD_OWNER_ID", "").strip()
+        if owner_id:
+            try:
+                store.set_status(owner_id, account_id, "degraded")
+            except Exception:
+                pass
+        raise
     finally:
         if session_sync is not None:
             session_sync.stop(final_sync=True)

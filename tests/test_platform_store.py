@@ -81,3 +81,72 @@ def test_account_status_update(tmp_path):
 
     with pytest.raises(ValueError):
         store.set_status("owner_1", "account_a", "unknown")
+
+
+
+def test_account_module_assignment_is_one_to_one_and_persistent(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    store.bootstrap_owner("owner_1")
+    store.register_account("owner_1", "account_guard", "tenant_a", "Guardian", "/sessions/guardian.json")
+    store.register_account("owner_1", "account_welcome", "tenant_a", "Welcome")
+
+    store.assign_module(
+        "owner_1",
+        "tenant_a",
+        "account_guard",
+        "guardian",
+        settings={"alert_on_leave": True},
+    )
+    store.assign_module(
+        "owner_1",
+        "tenant_a",
+        "account_welcome",
+        "welcome",
+        enabled=False,
+    )
+
+    account = store.get_worker_account("account_guard")
+    assert account["module_id"] == "guardian"
+
+    assignments = store.list_module_assignments("owner_1", "tenant_a")
+    assert [item["module_id"] for item in assignments] == ["guardian", "welcome"]
+    assert assignments[0]["settings"] == {"alert_on_leave": True}
+    assert assignments[1]["enabled"] is False
+
+    store.set_module_enabled("owner_1", "account_welcome", True)
+    assert store.list_module_assignments("owner_1", "tenant_a")[1]["enabled"] is True
+
+
+def test_module_assignment_rejects_unknown_or_duplicate_module(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    store.bootstrap_owner("owner_1")
+    store.register_account("owner_1", "account_a", "tenant_a", "A")
+    store.register_account("owner_1", "account_b", "tenant_a", "B")
+
+    with pytest.raises(ValueError):
+        store.assign_module("owner_1", "tenant_a", "account_a", "not_a_module")
+
+    store.assign_module("owner_1", "tenant_a", "account_a", "guardian")
+    with pytest.raises(Exception):
+        store.assign_module("owner_1", "tenant_a", "account_b", "guardian")
+
+
+def test_module_assignment_requires_platform_owner(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    store.bootstrap_owner("owner_1")
+    store.register_account("owner_1", "account_a", "tenant_a", "A")
+
+    with pytest.raises(PermissionError):
+        store.assign_module("intruder", "tenant_a", "account_a", "guardian")
+
+
+
+def test_account_listing_exposes_assigned_module_state(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    store.bootstrap_owner("owner_1")
+    store.register_account("owner_1", "account_a", "tenant_a", "A")
+    store.assign_module("owner_1", "tenant_a", "account_a", "guardian", enabled=False)
+
+    account = store.list_accounts("owner_1")[0]
+    assert account["module_id"] == "guardian"
+    assert account["module_enabled"] is False

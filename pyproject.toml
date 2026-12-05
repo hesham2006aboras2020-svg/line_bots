@@ -13,6 +13,9 @@ dependencies = [
     "psycopg>=3.2,<4",
 ]
 
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

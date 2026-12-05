@@ -5,6 +5,13 @@ const json = (body: unknown, status = 200) =>
   });
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const moduleIds = new Set([
+  "guardian", "anti_spam", "link_guard", "flood_control", "keyword_guard",
+  "welcome", "rules", "member_report", "trusted_members", "admin_assistant",
+  "announcements", "scheduler", "faq", "polls", "incident_manager",
+  "behavior_analytics", "risk_monitor", "group_analytics", "subscriptions",
+  "master_control",
+]);
 
 function constantTimeEqual(a: string, b: string): boolean {
   const encoder = new TextEncoder();
@@ -84,14 +91,32 @@ Deno.serve(async (req: Request) => {
   const tenantId = typeof body.tenant_id === "string" ? body.tenant_id.trim() : "";
   const displayName = typeof body.display_name === "string" ? body.display_name.trim() : "";
   const externalRef = typeof body.external_account_ref === "string" ? body.external_account_ref.trim() : null;
+  const hasModuleId = Object.prototype.hasOwnProperty.call(body, "module_id");
+  const moduleId = typeof body.module_id === "string" ? body.module_id.trim() : null;
   const session = body.session;
 
   if (!identifier.test(accountId) || !identifier.test(tenantId) ||
       !displayName || displayName.length > 120 ||
-      (externalRef !== null && externalRef.length > 256) ||
+      (hasModuleId && (moduleId === null || !moduleIds.has(moduleId))) ||
       !session || typeof session !== "object" || Array.isArray(session) ||
       Object.keys(session).length === 0) {
     return json({ error: "Invalid account details or session payload." }, 400);
+  }
+
+  const sessionData = session as Record<string, unknown>;
+  const lineMid = typeof sessionData.mid === "string" ? sessionData.mid.trim() : "";
+  const hasRequiredCredentials =
+    typeof sessionData.accessToken === "string" && sessionData.accessToken.length > 0 &&
+    typeof sessionData.refreshToken === "string" && sessionData.refreshToken.length > 0 &&
+    typeof sessionData.certificate === "string" && sessionData.certificate.length > 0 &&
+    !!sessionData.e2ee && typeof sessionData.e2ee === "object" &&
+    !Array.isArray(sessionData.e2ee);
+
+  if (!lineMid || lineMid.length > 128 || !hasRequiredCredentials) {
+    return json({ error: "OkLine session is missing required identity or credential fields." }, 400);
+  }
+  if (externalRef !== null && externalRef !== lineMid) {
+    return json({ error: "External account reference does not match the session MID." }, 400);
   }
 
   const ownerResponse = await fetch(
@@ -153,5 +178,57 @@ Deno.serve(async (req: Request) => {
     }, 502);
   }
 
-  return json({ status: "registered", account_id: accountId, session_storage_key: storageKey });
+  if (moduleId !== null) {
+    let assignment: Response | null = null;
+    try {
+      assignment = await fetch(`${base}/rest/v1/bot_module_assignments`, {
+        method: "POST",
+        headers: { ...headers, Prefer: "return=minimal" },
+        body: JSON.stringify({
+          account_id: accountId,
+          tenant_id: tenantId,
+          module_id: moduleId,
+          enabled: true,
+          settings: {},
+        }),
+      });
+    } catch {
+      assignment = null;
+    }
+
+    if (!assignment || !assignment.ok) {
+      let accountRolledBack = false;
+      let sessionRolledBack = false;
+      try {
+        const deletion = await fetch(
+          `${base}/rest/v1/bot_accounts?account_id=eq.${encodeURIComponent(accountId)}&tenant_id=eq.${encodeURIComponent(tenantId)}`,
+          { method: "DELETE", headers: { ...headers, Prefer: "return=minimal" } },
+        );
+        accountRolledBack = deletion.ok;
+      } catch {
+        accountRolledBack = false;
+      }
+      try {
+        const deletion = await fetch(storageUrl, { method: "DELETE", headers });
+        sessionRolledBack = deletion.ok;
+      } catch {
+        sessionRolledBack = false;
+      }
+      if (assignment?.status === 409) {
+        return json({ error: "This module is already assigned to another account in this tenant." }, 409);
+      }
+      return json({
+        error: accountRolledBack && sessionRolledBack
+          ? "Module assignment failed; account and session were rolled back."
+          : "Module assignment failed and rollback needs attention.",
+      }, 502);
+    }
+  }
+
+  return json({
+    status: "registered",
+    account_id: accountId,
+    session_storage_key: storageKey,
+    module_id: moduleId,
+  });
 });
