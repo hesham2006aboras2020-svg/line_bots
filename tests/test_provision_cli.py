@@ -2,6 +2,24 @@ import json
 from line_guard import provision_cli
 
 
+class FakeOkLine:
+    instances = []
+
+    @classmethod
+    def from_tokens_file(cls, path):
+        instance = cls()
+        instance.path = path
+        instance.closed = False
+        cls.instances.append(instance)
+        return instance
+
+    def get_profile(self):
+        return {"mid": "sample-mid", "displayName": "Test account"}
+
+    def close(self):
+        self.closed = True
+
+
 class FakeResponse:
     def __init__(self, payload):
         self.payload = json.dumps(payload).encode("utf-8")
@@ -80,6 +98,7 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
             "session_storage_key": "tenant-1/account-1/session.json",
         })
 
+    monkeypatch.setattr(provision_cli, "OkLine", FakeOkLine)
     monkeypatch.setattr(provision_cli, "urlopen", fake_urlopen)
 
     result = provision_cli.main([
@@ -93,6 +112,8 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
     output = capsys.readouterr().out
     assert result == 0
     assert '"status": "registered"' in output
+    assert FakeOkLine.instances[-1].path == str(session_file)
+    assert FakeOkLine.instances[-1].closed is True
     assert captured["body"]["session"] == session_data
     assert captured["body"]["action"] == "register_account"
     assert captured["headers"]["X-provision-token"] == "provision-token"
