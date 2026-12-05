@@ -1,7 +1,5 @@
 import json
 import os
-from pathlib import Path
-
 import pytest
 
 from line_guard.session_storage import (
