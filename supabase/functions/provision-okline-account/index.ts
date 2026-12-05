@@ -91,12 +91,13 @@ Deno.serve(async (req: Request) => {
   const tenantId = typeof body.tenant_id === "string" ? body.tenant_id.trim() : "";
   const displayName = typeof body.display_name === "string" ? body.display_name.trim() : "";
   const externalRef = typeof body.external_account_ref === "string" ? body.external_account_ref.trim() : null;
+  const hasModuleId = Object.prototype.hasOwnProperty.call(body, "module_id");
   const moduleId = typeof body.module_id === "string" ? body.module_id.trim() : null;
   const session = body.session;
 
   if (!identifier.test(accountId) || !identifier.test(tenantId) ||
       !displayName || displayName.length > 120 ||
-      (moduleId !== null && !moduleIds.has(moduleId)) ||
+      (hasModuleId && (moduleId === null || !moduleIds.has(moduleId))) ||
       !session || typeof session !== "object" || Array.isArray(session) ||
       Object.keys(session).length === 0) {
     return json({ error: "Invalid account details or session payload." }, 400);
