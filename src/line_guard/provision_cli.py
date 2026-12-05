@@ -32,6 +32,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--display-name", help="Human-readable account name")
     parser.add_argument("--session-file", help="Path to the local OkLine JSON session")
     parser.add_argument("--external-account-ref", default=None)
+    parser.add_argument(
+        "--module-id",
+        choices=(
+            "guardian", "anti_spam", "link_guard", "flood_control",
+            "keyword_guard", "welcome", "rules", "member_report",
+            "trusted_members", "admin_assistant", "announcements",
+            "scheduler", "faq", "polls", "incident_manager",
+            "behavior_analytics", "risk_monitor", "group_analytics",
+            "subscriptions", "master_control",
+        ),
+        help="Assign this LINE account to one specialized module",
+    )
     return parser
 
 
@@ -176,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
             "tenant_id": args.tenant_id,
             "display_name": args.display_name,
             "external_account_ref": line_mid,
+            "module_id": args.module_id,
             "session": session,
         }
 
@@ -193,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                 "status": result.get("status", "unknown"),
                 "account_id": result.get("account_id", args.account_id),
                 "session_storage_key": result.get("session_storage_key"),
+                "module_id": result.get("module_id"),
             },
             ensure_ascii=False,
         ))
