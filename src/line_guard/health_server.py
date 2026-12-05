@@ -8,8 +8,8 @@ import signal
 from threading import Event, Thread
 
 from .config import AppConfig
-from .platform_store import PlatformStore
 from .runtime import build_processor
+from .store_factory import create_platform_store
 from .workers.process_manager import AccountProcessManager
 from .workers.supervisor import AccountSupervisor
 
@@ -47,7 +47,7 @@ def _build_supervisor(config: AppConfig, owner_id: str):
 
     from .workers.account_worker import run_account_worker
 
-    store = PlatformStore(config.database_path)
+    store = create_platform_store(config.database_path, config.database_url)
     if not store.is_platform_owner(owner_id):
         raise RuntimeError(
             "LINE_GUARD_OWNER_ID is not registered as the platform owner in the database."
