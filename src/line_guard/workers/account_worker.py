@@ -90,33 +90,33 @@ def run_account_worker(
     from okline import Bot, OkLine
 
     session_sync = None
-    if database_url:
-        storage_key = account.get("session_storage_key")
-        project_url = os.environ.get("SUPABASE_URL", "").strip()
-        secret_key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
-        bucket = os.environ.get(
-            "SUPABASE_SESSION_BUCKET", "line-account-sessions"
-        ).strip()
-        if not storage_key:
-            raise ValueError("Account session storage key is not configured.")
-        if not project_url or not secret_key:
-            raise RuntimeError("Supabase session storage is not configured.")
-
-        session_store = SupabaseSessionObjectStore(
-            project_url=project_url,
-            secret_key=secret_key,
-            bucket=bucket,
-        )
-        session_store.download(storage_key, stored_path)
-        session_sync = SessionFileSync(
-            session_store,
-            storage_key,
-            stored_path,
-        )
-        session_sync.start()
-
     api = None
     try:
+        if database_url:
+            storage_key = account.get("session_storage_key")
+            project_url = os.environ.get("SUPABASE_URL", "").strip()
+            secret_key = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
+            bucket = os.environ.get(
+                "SUPABASE_SESSION_BUCKET", "line-account-sessions"
+            ).strip()
+            if not storage_key:
+                raise ValueError("Account session storage key is not configured.")
+            if not project_url or not secret_key:
+                raise RuntimeError("Supabase session storage is not configured.")
+
+            session_store = SupabaseSessionObjectStore(
+                project_url=project_url,
+                secret_key=secret_key,
+                bucket=bucket,
+            )
+            session_store.download(storage_key, stored_path)
+            session_sync = SessionFileSync(
+                session_store,
+                storage_key,
+                stored_path,
+            )
+            session_sync.start()
+
         api, bot, _adapter = build_account_runtime(
             account=account,
             groups=store.worker_groups(
