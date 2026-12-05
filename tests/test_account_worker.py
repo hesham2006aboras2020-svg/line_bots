@@ -116,3 +116,19 @@ def test_runtime_rejects_missing_group_bindings(tmp_path):
         "tenant_a", "account_a"
     ) == ()
     assert len(bot.handlers) == 1
+
+
+
+def test_account_runtime_passes_postgres_configuration_to_commands(tmp_path):
+    account = make_account("account_a", "tenant_a")
+    database_url = "postgresql://user:pass@localhost/database"
+    _api, _bot, adapter = build_account_runtime(
+        account,
+        (),
+        str(tmp_path / "local.sqlite"),
+        FakeAPI,
+        FakeBot,
+        database_url=database_url,
+    )
+    assert adapter.commands.uses_postgres
+    assert adapter.commands.database_url == database_url
