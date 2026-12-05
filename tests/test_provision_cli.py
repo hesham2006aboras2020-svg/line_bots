@@ -4,6 +4,7 @@ from line_guard import provision_cli
 
 class FakeOkLine:
     instances = []
+    profile_mid = "sample-mid"
 
     @classmethod
     def from_tokens_file(cls, path):
@@ -14,7 +15,7 @@ class FakeOkLine:
         return instance
 
     def get_profile(self):
-        return {"mid": "sample-mid", "displayName": "Test account"}
+        return {"mid": self.profile_mid, "displayName": "Test account"}
 
     def close(self):
         self.closed = True
@@ -152,3 +153,34 @@ def test_rejects_invalid_session_before_network_call(monkeypatch, tmp_path, caps
 
     assert result == 2
     assert "non-empty JSON object" in capsys.readouterr().err
+
+def test_live_identity_mismatch_blocks_provisioning(monkeypatch, tmp_path, capsys):
+    session_file = tmp_path / "okline.json"
+    session_file.write_text(json.dumps({
+        "accessToken": "sample-access-token",
+        "refreshToken": "sample-refresh-token",
+        "certificate": "sample-certificate",
+        "mid": "sample-mid",
+        "e2ee": {"mid": "sample-mid", "latestKeyId": 1, "keys": []},
+    }), encoding="utf-8")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "token")
+    monkeypatch.setattr(provision_cli, "OkLine", FakeOkLine)
+    FakeOkLine.profile_mid = "different-live-mid"
+
+    def unexpected_urlopen(*args, **kwargs):
+        raise AssertionError("Provisioning must not run when live identity mismatches.")
+
+    monkeypatch.setattr(provision_cli, "urlopen", unexpected_urlopen)
+    result = provision_cli.main([
+        "--actor-id", "owner-1",
+        "--account-id", "account-1",
+        "--tenant-id", "tenant-1",
+        "--display-name", "Test account",
+        "--session-file", str(session_file),
+    ])
+
+    assert result == 1
+    assert "does not match" in capsys.readouterr().err
+    FakeOkLine.profile_mid = "sample-mid"
+
