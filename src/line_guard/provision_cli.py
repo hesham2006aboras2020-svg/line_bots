@@ -69,6 +69,34 @@ def _post_request(project_url: str, token: str, payload: dict) -> dict:
     return result
 
 
+def _validate_live_line_identity(session_path: Path, expected_mid: str) -> str:
+    """Verify the saved session against LINE's live profile before provisioning."""
+    from okline import OkLine
+
+    api = None
+    try:
+        api = OkLine.from_tokens_file(str(session_path))
+        profile = api.get_profile()
+        if not isinstance(profile, dict):
+            raise RuntimeError("LINE returned an invalid profile response.")
+        live_mid = profile.get("mid")
+        if not isinstance(live_mid, str) or not live_mid.strip():
+            raise RuntimeError("LINE profile response did not contain an account identity.")
+        if live_mid.strip() != expected_mid.strip():
+            raise RuntimeError("Live LINE identity does not match the saved session MID.")
+        return live_mid.strip()
+    except RuntimeError:
+        raise
+    except Exception:
+        raise RuntimeError("Live LINE session validation failed; account was not registered.") from None
+    finally:
+        if api is not None:
+            try:
+                api.close()
+            except Exception:
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     project_url = os.getenv("SUPABASE_URL", "").strip()
@@ -134,6 +162,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.external_account_ref and args.external_account_ref != line_mid:
             print("External account reference does not match the MID in the local session.", file=sys.stderr)
             return 2
+
+        try:
+            line_mid = _validate_live_line_identity(session_path, line_mid)
+        except RuntimeError as exc:
+            print(f"Live LINE validation failed: {exc}", file=sys.stderr)
+            return 1
 
         payload = {
             "action": "register_account",
