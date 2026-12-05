@@ -1,0 +1,144 @@
+"""Local CLI for provisioning an OkLine session through a protected Supabase Edge Function.
+
+The Supabase service-role key never leaves Supabase. Only a dedicated provisioning
+token is used by this local client and is read from the environment.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+_MAX_REQUEST_BYTES = 2_000_000
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m line_guard.provision_cli",
+        description="Initialize the platform owner or register an OkLine session.",
+    )
+    parser.add_argument("--actor-id", required=True, help="Stable platform owner ID")
+    parser.add_argument("--bootstrap-owner", action="store_true", help="Initialize the owner record only")
+    parser.add_argument("--account-id", help="Unique account identifier")
+    parser.add_argument("--tenant-id", help="Tenant identifier")
+    parser.add_argument("--display-name", help="Human-readable account name")
+    parser.add_argument("--session-file", help="Path to the local OkLine JSON session")
+    parser.add_argument("--external-account-ref", default=None)
+    return parser
+
+
+def _post_request(project_url: str, token: str, payload: dict) -> dict:
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > _MAX_REQUEST_BYTES:
+        raise ValueError("Request exceeds the 2 MB provisioning limit.")
+
+    request = Request(
+        f"{project_url.rstrip('/')}/functions/v1/provision-okline-account",
+        data=encoded,
+        headers={
+            "Content-Type": "application/json",
+            "x-provision-token": token,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=45) as response:
+            raw = response.read()
+    except HTTPError as exc:
+        try:
+            details = json.loads(exc.read().decode("utf-8"))
+            message = details.get("error", "Provisioning request was rejected.")
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            message = "Provisioning request was rejected."
+        raise RuntimeError(f"Provisioning failed (HTTP {exc.code}): {message}") from None
+    except (URLError, TimeoutError, OSError):
+        raise RuntimeError("Supabase provisioning endpoint is unreachable.") from None
+
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RuntimeError("Supabase returned an invalid provisioning response.") from None
+    if not isinstance(result, dict):
+        raise RuntimeError("Supabase returned an invalid provisioning response.")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    project_url = os.getenv("SUPABASE_URL", "").strip()
+    provision_token = os.getenv("LINE_GUARD_PROVISION_TOKEN", "").strip()
+    if not project_url or not provision_token:
+        print(
+            "SUPABASE_URL and LINE_GUARD_PROVISION_TOKEN are required.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.bootstrap_owner:
+        if any((args.account_id, args.tenant_id, args.display_name, args.session_file)):
+            print("--bootstrap-owner cannot be combined with account registration fields.", file=sys.stderr)
+            return 2
+        payload = {"action": "bootstrap_owner", "actor_id": args.actor_id}
+    else:
+        required = {
+            "--account-id": args.account_id,
+            "--tenant-id": args.tenant_id,
+            "--display-name": args.display_name,
+            "--session-file": args.session_file,
+        }
+        missing = [name for name, value in required.items() if not value]
+        if missing:
+            print("Missing required options: " + ", ".join(missing), file=sys.stderr)
+            return 2
+
+        session_path = Path(args.session_file).expanduser()
+        if not session_path.is_file():
+            print("Local LINE session file was not found.", file=sys.stderr)
+            return 2
+        try:
+            session = json.loads(session_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            print("Local LINE session must be a readable JSON file.", file=sys.stderr)
+            return 2
+        if not isinstance(session, dict) or not session:
+            print("Local LINE session must contain a non-empty JSON object.", file=sys.stderr)
+            return 2
+
+        payload = {
+            "action": "register_account",
+            "actor_id": args.actor_id,
+            "account_id": args.account_id,
+            "tenant_id": args.tenant_id,
+            "display_name": args.display_name,
+            "external_account_ref": args.external_account_ref,
+            "session": session,
+        }
+
+    try:
+        result = _post_request(project_url, provision_token, payload)
+    except Exception as exc:
+        print(f"Account provisioning failed: {exc}", file=sys.stderr)
+        return 1
+
+    if args.bootstrap_owner:
+        print(json.dumps({"status": result.get("status", "unknown")}, ensure_ascii=False))
+    else:
+        print(json.dumps(
+            {
+                "status": result.get("status", "unknown"),
+                "account_id": result.get("account_id", args.account_id),
+                "session_storage_key": result.get("session_storage_key"),
+            },
+            ensure_ascii=False,
+        ))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

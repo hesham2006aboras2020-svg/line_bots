@@ -1,0 +1,18 @@
+services:
+  line-guard:
+    build: .
+    container_name: line-guard
+    restart: unless-stopped
+    init: true
+    environment:
+      LINE_GUARD_DB: /var/lib/line-guard/line_guard.sqlite3
+      LINE_GUARD_HEALTH_HOST: 0.0.0.0
+      LINE_GUARD_HEALTH_PORT: 8080
+    volumes:
+      - line_guard_data:/var/lib/line-guard
+    ports:
+      - "127.0.0.1:8080:8080"
+    stop_grace_period: 20s
+
+volumes:
+  line_guard_data:

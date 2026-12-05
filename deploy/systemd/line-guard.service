@@ -1,0 +1,26 @@
+[Unit]
+Description=LINE Group Guard core service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=lineguard
+Group=lineguard
+WorkingDirectory=/opt/line-guard
+Environment=PYTHONUNBUFFERED=1
+Environment=LINE_GUARD_DB=/var/lib/line-guard/line_guard.sqlite3
+Environment=LINE_GUARD_HEALTH_HOST=127.0.0.1
+Environment=LINE_GUARD_HEALTH_PORT=8080
+ExecStart=/opt/line-guard/.venv/bin/python -m line_guard.health_server
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/line-guard
+
+[Install]
+WantedBy=multi-user.target
