@@ -15,6 +15,6 @@ def build_processor(
     """Build the core processor from validated application configuration."""
     return EventProcessor(
         policy=config.policy,
-        audit_log=AuditLog(config.database_path),
+        audit_log=AuditLog(config.database_path, database_url=config.database_url),
         on_alert=on_alert,
     )
