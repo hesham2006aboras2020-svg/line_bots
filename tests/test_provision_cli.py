@@ -57,7 +57,14 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
     monkeypatch, tmp_path, capsys
 ):
     session_file = tmp_path / "okline.json"
-    session_file.write_text('{"tokens":["sample"]}', encoding="utf-8")
+    session_data = {
+        "accessToken": "sample-access-token",
+        "refreshToken": "sample-refresh-token",
+        "certificate": "sample-certificate",
+        "mid": "sample-mid",
+        "e2ee": {"mid": "sample-mid", "latestKeyId": 1, "keys": []},
+    }
+    session_file.write_text(json.dumps(session_data), encoding="utf-8")
     captured = {}
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
     monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "provision-token")
@@ -86,7 +93,7 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
     output = capsys.readouterr().out
     assert result == 0
     assert '"status": "registered"' in output
-    assert captured["body"]["session"] == {"tokens": ["sample"]}
+    assert captured["body"]["session"] == session_data
     assert captured["body"]["action"] == "register_account"
     assert captured["headers"]["X-provision-token"] == "provision-token"
     assert "SUPABASE_SECRET_KEY" not in captured["body"]
