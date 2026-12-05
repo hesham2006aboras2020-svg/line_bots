@@ -88,10 +88,25 @@ Deno.serve(async (req: Request) => {
 
   if (!identifier.test(accountId) || !identifier.test(tenantId) ||
       !displayName || displayName.length > 120 ||
-      (externalRef !== null && externalRef.length > 256) ||
       !session || typeof session !== "object" || Array.isArray(session) ||
       Object.keys(session).length === 0) {
     return json({ error: "Invalid account details or session payload." }, 400);
+  }
+
+  const sessionData = session as Record<string, unknown>;
+  const lineMid = typeof sessionData.mid === "string" ? sessionData.mid.trim() : "";
+  const hasRequiredCredentials =
+    typeof sessionData.accessToken === "string" && sessionData.accessToken.length > 0 &&
+    typeof sessionData.refreshToken === "string" && sessionData.refreshToken.length > 0 &&
+    typeof sessionData.certificate === "string" && sessionData.certificate.length > 0 &&
+    !!sessionData.e2ee && typeof sessionData.e2ee === "object" &&
+    !Array.isArray(sessionData.e2ee);
+
+  if (!lineMid || lineMid.length > 128 || !hasRequiredCredentials) {
+    return json({ error: "OkLine session is missing required identity or credential fields." }, 400);
+  }
+  if (externalRef !== null && externalRef !== lineMid) {
+    return json({ error: "External account reference does not match the session MID." }, 400);
   }
 
   const ownerResponse = await fetch(
