@@ -1,64 +1,128 @@
+import json
+from io import BytesIO
+
 from line_guard import provision_cli
 
 
-def test_provision_cli_requires_database_and_storage_credentials(monkeypatch, capsys):
-    monkeypatch.delenv("LINE_GUARD_DATABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_SECRET_KEY", raising=False)
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode("utf-8")
 
-    result = provision_cli.main([
-        "--actor-id", "owner",
-        "--account-id", "account-1",
-        "--tenant-id", "tenant-1",
-        "--display-name", "Test account",
-        "--session-file", "/tmp/session.json",
-    ])
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.payload
+
+
+def test_provision_cli_requires_endpoint_and_token(monkeypatch, capsys):
+    monkeypatch.delenv("SUPABASE_URL", raising=False)
+    monkeypatch.delenv("LINE_GUARD_PROVISION_TOKEN", raising=False)
+
+    result = provision_cli.main(["--actor-id", "owner", "--bootstrap-owner"])
 
     assert result == 2
-    assert "LINE_GUARD_DATABASE_URL" in capsys.readouterr().err
+    assert "SUPABASE_URL and LINE_GUARD_PROVISION_TOKEN" in capsys.readouterr().err
 
 
-def test_provision_cli_uses_env_credentials_and_prints_non_secret_result(
+def test_bootstrap_owner_uses_edge_function_and_does_not_print_token(
     monkeypatch, capsys
 ):
     captured = {}
-    monkeypatch.setenv("LINE_GUARD_DATABASE_URL", "postgresql://db.example/test")
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
-    monkeypatch.setenv("SUPABASE_SECRET_KEY", "do-not-print-this")
-    monkeypatch.setenv("SUPABASE_SESSION_BUCKET", "private-sessions")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "do-not-print-this")
 
-    class FakeSessionStore:
-        def __init__(self, project_url, secret_key, bucket):
-            captured["storage_config"] = (project_url, secret_key, bucket)
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["headers"] = dict(request.header_items())
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return FakeResponse({"status": "owner_initialized"})
 
-    monkeypatch.setattr(
-        provision_cli,
-        "create_platform_store",
-        lambda path, url: captured.setdefault("database", (path, url)),
-    )
-    monkeypatch.setattr(provision_cli, "SupabaseSessionObjectStore", FakeSessionStore)
+    monkeypatch.setattr(provision_cli, "urlopen", fake_urlopen)
 
-    def fake_provision(**kwargs):
-        captured["provision"] = kwargs
-        return "tenant-1/account-1/session.json"
+    result = provision_cli.main(["--actor-id", "owner-1", "--bootstrap-owner"])
 
-    monkeypatch.setattr(provision_cli, "provision_okline_account", fake_provision)
+    output = capsys.readouterr().out
+    assert result == 0
+    assert '"status": "owner_initialized"' in output
+    assert "do-not-print-this" not in output
+    assert captured["url"] == "https://project.supabase.co/functions/v1/provision-okline-account"
+    assert captured["headers"]["X-provision-token"] == "do-not-print-this"
+    assert captured["body"] == {"action": "bootstrap_owner", "actor_id": "owner-1"}
+
+
+def test_register_account_sends_session_to_edge_function_without_service_key(
+    monkeypatch, tmp_path, capsys
+):
+    session_file = tmp_path / "okline.json"
+    session_file.write_text('{"tokens":["sample"]}', encoding="utf-8")
+    captured = {}
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "provision-token")
+    monkeypatch.delenv("SUPABASE_SECRET_KEY", raising=False)
+    monkeypatch.delenv("LINE_GUARD_DATABASE_URL", raising=False)
+
+    def fake_urlopen(request, timeout):
+        captured["headers"] = dict(request.header_items())
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse({
+            "status": "registered",
+            "account_id": "account-1",
+            "session_storage_key": "tenant-1/account-1/session.json",
+        })
+
+    monkeypatch.setattr(provision_cli, "urlopen", fake_urlopen)
 
     result = provision_cli.main([
-        "--actor-id", "owner",
+        "--actor-id", "owner-1",
         "--account-id", "account-1",
         "--tenant-id", "tenant-1",
         "--display-name", "Test account",
-        "--session-file", "/tmp/session.json",
+        "--session-file", str(session_file),
     ])
 
     output = capsys.readouterr().out
     assert result == 0
     assert '"status": "registered"' in output
-    assert "do-not-print-this" not in output
-    assert captured["storage_config"] == (
-        "https://project.supabase.co",
-        "do-not-print-this",
-        "private-sessions",
-    )
-    assert captured["provision"]["session_path"] == "/tmp/session.json"
+    assert captured["body"]["session"] == {"tokens": ["sample"]}
+    assert captured["body"]["action"] == "register_account"
+    assert captured["headers"]["X-provision-token"] == "provision-token"
+    assert "SUPABASE_SECRET_KEY" not in captured["body"]
+    assert "tokens" not in output
+
+
+def test_register_requires_all_account_fields(monkeypatch, capsys):
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "token")
+
+    result = provision_cli.main(["--actor-id", "owner"])
+
+    assert result == 2
+    assert "--account-id" in capsys.readouterr().err
+
+
+def test_rejects_invalid_session_before_network_call(monkeypatch, tmp_path, capsys):
+    session_file = tmp_path / "empty.json"
+    session_file.write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "token")
+
+    def unexpected_urlopen(*args, **kwargs):
+        raise AssertionError("Network must not be called for invalid session data.")
+
+    monkeypatch.setattr(provision_cli, "urlopen", unexpected_urlopen)
+
+    result = provision_cli.main([
+        "--actor-id", "owner",
+        "--account-id", "account-1",
+        "--tenant-id", "tenant-1",
+        "--display-name", "Test account",
+        "--session-file", str(session_file),
+    ])
+
+    assert result == 2
+    assert "non-empty JSON object" in capsys.readouterr().err
