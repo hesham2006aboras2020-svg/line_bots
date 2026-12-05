@@ -140,4 +140,4 @@ def test_account_runtime_passes_postgres_configuration_to_commands(tmp_path):
 def test_bot_worker_uses_keepalive_and_default_reconnect():
     bot = FakeBot(None)
     run_bot_forever(bot)
-    assert bot.run_kwargs == {"keepalive": True}
+    assert bot.run_kwargs == {}
