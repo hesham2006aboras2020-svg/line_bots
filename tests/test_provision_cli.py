@@ -1,6 +1,4 @@
 import json
-from io import BytesIO
-
 from line_guard import provision_cli
 
 
