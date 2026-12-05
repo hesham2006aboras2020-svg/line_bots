@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
             external_account_ref=args.external_account_ref,
         )
     except Exception as exc:
-        print(f"Account provisioning failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"Account provisioning failed ({type(exc).__name__}). Check the local configuration and logs.", file=sys.stderr)
         return 1
 
     print(json.dumps(
