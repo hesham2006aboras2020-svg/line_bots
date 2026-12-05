@@ -91,13 +91,13 @@ class AccountSupervisor:
         if not account["session_path"]:
             raise ValueError("Account session path is not configured.")
 
+        self.store.set_status(self.owner_id, account_id, "degraded")
         self.manager.start(account_id, account["session_path"])
         self._managed.add(account_id)
         self._restart_attempts.pop(account_id, None)
         self._retry_at.pop(account_id, None)
 
         self.store.save_worker_state(account_id, "running")
-        self.store.set_status(self.owner_id, account_id, "degraded")
 
     def start_all(self) -> None:
         for account in self.store.list_accounts(self.owner_id):
@@ -167,6 +167,7 @@ class AccountSupervisor:
                 self.store.save_worker_state(account_id, "stopped")
                 continue
 
+            self.store.set_status(self.owner_id, account_id, "degraded")
             try:
                 self.manager.start(account_id, account["session_path"])
             except Exception:
@@ -193,10 +194,7 @@ class AccountSupervisor:
                 "running",
                 self._restart_attempts.get(account_id, 0),
             )
-            self.store.set_status(
-                self.owner_id, account_id, "degraded"
-            )
-
+ 
     def run_forever(self, stop_event, poll_interval: float = 1.0) -> None:
         if poll_interval <= 0:
             raise ValueError("Poll interval must be positive.")
