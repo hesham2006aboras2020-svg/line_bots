@@ -63,7 +63,7 @@ def build_account_runtime(
 
 def run_bot_forever(bot: Any) -> None:
     """Keep the LINE event stream alive and reconnect after transport drops."""
-    bot.run(keepalive=True)
+    bot.run()
 
 
 def run_account_worker(
