@@ -13,13 +13,26 @@ class FakeStopEvent:
         return False
 
 
+class FakeTransport:
+    def __init__(self, status_code=200):
+        self.status_code = status_code
+
+    def _send(self, method, url, **kwargs):
+        return SimpleNamespace(status_code=self.status_code)
+
+
 class FakeAPI:
     instances = []
+    sse_status_code = 200
 
     def __init__(self, path):
         self.path = path
         self.closed = False
+        self.transport = FakeTransport(self.sse_status_code)
         self.__class__.instances.append(self)
+
+    def get_profile(self):
+        return {"mid": "line-mid-test"}
 
     @classmethod
     def from_tokens_file(cls, path):
@@ -43,6 +56,11 @@ class FakeBot:
 
     def run(self, *, reconnect=True):
         self.run_arguments = {"reconnect": reconnect}
+        self.api.transport._send(
+            "GET",
+            "https://line-chrome-gw.line-apps.com/api/operation/receive",
+            stream=True,
+        )
 
 
 def prepare_database(tmp_path, monkeypatch, status="offline"):
@@ -57,6 +75,7 @@ def prepare_database(tmp_path, monkeypatch, status="offline"):
         "tenant_a",
         "Account A",
         str(session_path),
+        external_account_ref="line-mid-test",
     )
     store.bind_group(
         "owner_1",
@@ -69,6 +88,7 @@ def prepare_database(tmp_path, monkeypatch, status="offline"):
         store.set_status("owner_1", "account_a", status)
 
     monkeypatch.setenv("LINE_GUARD_DB", str(database_path))
+    monkeypatch.setenv("LINE_GUARD_OWNER_ID", "owner_1")
     return str(session_path)
 
 
@@ -78,7 +98,13 @@ def install_fake_okline(monkeypatch):
     monkeypatch.setitem(
         sys.modules,
         "okline",
-        SimpleNamespace(OkLine=FakeAPI, Bot=FakeBot),
+        SimpleNamespace(
+            OkLine=FakeAPI,
+            Bot=FakeBot,
+            endpoints=SimpleNamespace(
+                SPECIAL_ENDPOINTS={"operation.receive": "api/operation/receive"}
+            ),
+        ),
     )
 
 
@@ -99,7 +125,31 @@ def test_worker_loads_session_and_runs_bot(tmp_path, monkeypatch):
     assert len(FakeBot.instances) == 1
     assert FakeBot.instances[0].run_arguments == {"reconnect": False}
     assert len(FakeBot.instances[0].handlers) == 1
+    store = PlatformStore(tmp_path / "platform.db")
+    assert store.get_account("owner_1", "account_a")["status"] == "online"
 
+
+
+def test_worker_keeps_account_degraded_when_sse_open_fails(tmp_path, monkeypatch):
+    session_path = prepare_database(tmp_path, monkeypatch)
+    install_fake_okline(monkeypatch)
+    FakeAPI.sse_status_code = 503
+
+    try:
+        run_account_worker("account_a", session_path, FakeStopEvent())
+        store = PlatformStore(tmp_path / "platform.db")
+        assert store.get_account("owner_1", "account_a")["status"] == "degraded"
+    finally:
+        FakeAPI.sse_status_code = 200
+
+
+def test_worker_rejects_live_identity_mismatch(tmp_path, monkeypatch):
+    session_path = prepare_database(tmp_path, monkeypatch)
+    install_fake_okline(monkeypatch)
+    FakeAPI.get_profile = lambda self: {"mid": "different-line-account"}
+
+    with pytest.raises(RuntimeError, match="identity"):
+        run_account_worker("account_a", session_path, FakeStopEvent())
 
 def test_worker_rejects_mismatched_session_path(tmp_path, monkeypatch):
     prepare_database(tmp_path, monkeypatch)
