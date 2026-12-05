@@ -13,7 +13,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
     && node --version \
-    && python -m pip install --no-cache-dir .
+    && python -m pip install --no-cache-dir . \
+    && python -m pip install --no-cache-dir 'psycopg[binary]>=3.2,<4'
 
 RUN useradd --system --uid 10001 --create-home appuser \
     && mkdir -p /var/lib/line-guard \
