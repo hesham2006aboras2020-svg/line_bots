@@ -117,6 +117,10 @@ def run_account_worker(
             )
             session_sync.start()
 
+        owner_id = os.environ.get("LINE_GUARD_OWNER_ID", "").strip()
+        if owner_id:
+            store.set_status(owner_id, account_id, "degraded")
+
         api, bot, _adapter = build_account_runtime(
             account=account,
             groups=store.worker_groups(
@@ -128,7 +132,48 @@ def run_account_worker(
             bot_factory=Bot,
             database_url=database_url,
         )
+
+        profile = api.get_profile()
+        expected_mid = account.get("external_account_ref")
+        live_mid = profile.get("mid") if isinstance(profile, dict) else None
+        if (
+            not isinstance(expected_mid, str)
+            or not expected_mid.strip()
+            or not isinstance(live_mid, str)
+            or live_mid.strip() != expected_mid.strip()
+        ):
+            raise RuntimeError(
+                "Live LINE identity does not match the registered account."
+            )
+
+        if owner_id:
+            from okline import endpoints as ep
+
+            original_send = api.transport._send
+            sse_path = "/" + ep.SPECIAL_ENDPOINTS["operation.receive"]
+
+            def mark_sse_readiness(method, url, **kwargs):
+                response = original_send(method, url, **kwargs)
+                if (
+                    method.upper() == "GET"
+                    and kwargs.get("stream")
+                    and url.split("?", 1)[0].endswith(sse_path)
+                    and response.status_code == 200
+                ):
+                    store.set_status(owner_id, account_id, "online")
+                return response
+
+            api.transport._send = mark_sse_readiness
+
         bot.run(reconnect=False)
+    except Exception:
+        owner_id = os.environ.get("LINE_GUARD_OWNER_ID", "").strip()
+        if owner_id:
+            try:
+                store.set_status(owner_id, account_id, "degraded")
+            except Exception:
+                pass
+        raise
     finally:
         if session_sync is not None:
             session_sync.stop(final_sync=True)
