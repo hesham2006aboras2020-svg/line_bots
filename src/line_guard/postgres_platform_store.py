@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import psycopg
-from psycopg.rows import dict_row
 
 
 class PostgresPlatformStore:
@@ -20,6 +18,11 @@ class PostgresPlatformStore:
         self.database_url = database_url
 
     def _connect(self):
+        # Import the PostgreSQL driver only when a PostgreSQL connection is requested.
+        # This keeps SQLite-only environments (including Termux) usable without libpq.
+        import psycopg
+        from psycopg.rows import dict_row
+
         return psycopg.connect(self.database_url, row_factory=dict_row, connect_timeout=10)
 
     def bootstrap_owner(self, owner_user_id: str) -> None:
