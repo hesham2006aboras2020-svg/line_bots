@@ -188,9 +188,10 @@ def main(argv: list[str] | None = None) -> int:
             "tenant_id": args.tenant_id,
             "display_name": args.display_name,
             "external_account_ref": line_mid,
-            "module_id": args.module_id,
             "session": session,
         }
+        if args.module_id:
+            payload["module_id"] = args.module_id
 
     try:
         result = _post_request(project_url, provision_token, payload)
