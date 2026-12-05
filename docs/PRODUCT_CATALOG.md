@@ -1,6 +1,6 @@
 # LINE Group Guard — Product catalog
 
-This repository implements one hosted product with 20 independently configurable modules. These are software modules, not 20 separate LINE accounts or 20 separate bot identities.
+This repository targets one hosted platform with 20 specialized modules, each assignable to its own independent LINE account. The accounts are centrally managed, but each has a separate identity and worker process. Assignment metadata does not mean every module handler is complete.
 
 ## Module directory
 
