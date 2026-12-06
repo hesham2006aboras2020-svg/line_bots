@@ -173,6 +173,48 @@ def run_account_worker(
                 "Live LINE identity does not match the registered account."
             )
 
+        # Observe parsed operations without logging message contents or identifiers.
+        operation_receiver = getattr(api, "ops", None)
+        original_iter_operations = getattr(
+            operation_receiver, "iter_operations", None
+        )
+        if callable(original_iter_operations):
+            def observe_operations(*, reconnect=True):
+                for operation in original_iter_operations(reconnect=reconnect):
+                    operation_type = getattr(operation, "type", None)
+                    has_message = getattr(operation, "message", None) is not None
+                    print(
+                        "LINE_GUARD_EVENT stage=operation_parsed "
+                        f"operation_type={operation_type!s} "
+                        f"has_message={str(has_message).lower()}",
+                        flush=True,
+                    )
+                    yield operation
+
+            operation_receiver.iter_operations = observe_operations
+
+        original_dispatch = getattr(bot, "dispatch", None)
+        if callable(original_dispatch):
+            def observe_dispatch(operation):
+                operation_type = getattr(operation, "type", None)
+                has_message = getattr(operation, "message", None) is not None
+                print(
+                    "LINE_GUARD_EVENT stage=dispatch_enter "
+                    f"operation_type={operation_type!s} "
+                    f"has_message={str(has_message).lower()}",
+                    flush=True,
+                )
+                try:
+                    return original_dispatch(operation)
+                finally:
+                    print(
+                        "LINE_GUARD_EVENT stage=dispatch_exit "
+                        f"operation_type={operation_type!s}",
+                        flush=True,
+                    )
+
+            bot.dispatch = observe_dispatch
+
         if owner_id:
             from okline import endpoints as ep
 
