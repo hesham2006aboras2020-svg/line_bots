@@ -178,6 +178,44 @@ def run_account_worker(
         original_iter_operations = getattr(
             operation_receiver, "iter_operations", None
         )
+        original_stream = getattr(operation_receiver, "stream", None)
+        if callable(original_stream):
+            def observe_stream(*, reconnect=True):
+                for event in original_stream(reconnect=reconnect):
+                    payload = getattr(event, "data", None)
+                    payload_type = type(payload).__name__
+                    payload_keys = (
+                        ",".join(sorted(str(key) for key in payload.keys())[:20])
+                        if isinstance(payload, dict)
+                        else "none"
+                    )
+                    operations = (
+                        payload.get("operations")
+                        if isinstance(payload, dict)
+                        else None
+                    )
+                    operations_count = (
+                        len(operations) if isinstance(operations, list) else -1
+                    )
+                    print(
+                        "LINE_GUARD_EVENT stage=sse_event_received "
+                        f"event_name={getattr(event, 'event', 'unknown')} "
+                        f"payload_type={payload_type} "
+                        f"payload_keys={payload_keys or 'empty'} "
+                        f"operations_count={operations_count} "
+                        f"has_top_level_type={str(isinstance(payload, dict) and payload.get('type') is not None).lower()}",
+                        flush=True,
+                    )
+                    yield event
+
+            try:
+                operation_receiver.stream = observe_stream
+            except (AttributeError, TypeError):
+                print(
+                    "LINE_GUARD_EVENT stage=sse_stream_observer_unavailable",
+                    flush=True,
+                )
+
         if callable(original_iter_operations):
             def observe_operations(*, reconnect=True):
                 for operation in original_iter_operations(reconnect=reconnect):
