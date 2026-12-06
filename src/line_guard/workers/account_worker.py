@@ -260,18 +260,30 @@ def run_account_worker(
             sse_path = "/" + ep.SPECIAL_ENDPOINTS["operation.receive"]
 
             def mark_sse_readiness(method, url, **kwargs):
-                if (
-                    method.upper() == "GET"
-                    and kwargs.get("stream")
-                    and url.split("?", 1)[0].endswith(sse_path)
-                ):
-                    print("LINE_GUARD_WORKER stage=sse_request_started", flush=True)
-                response = original_send(method, url, **kwargs)
                 is_sse_request = (
                     method.upper() == "GET"
                     and kwargs.get("stream")
                     and url.split("?", 1)[0].endswith(sse_path)
                 )
+                if is_sse_request:
+                    # Bound both connection establishment and idle stream reads.
+                    # The stream reconnect loop can recover after a read timeout.
+                    kwargs.setdefault("timeout", (15, 35))
+                    print(
+                        "LINE_GUARD_WORKER stage=sse_request_started "
+                        "connect_timeout=15 read_timeout=35",
+                        flush=True,
+                    )
+                try:
+                    response = original_send(method, url, **kwargs)
+                except Exception as exc:
+                    if is_sse_request:
+                        print(
+                            "LINE_GUARD_WORKER stage=sse_open_error "
+                            f"exception_type={type(exc).__name__}",
+                            flush=True,
+                        )
+                    raise
                 if is_sse_request:
                     headers = getattr(response, "headers", {}) or {}
                     content_type = str(headers.get("content-type", "unknown"))
