@@ -267,12 +267,86 @@ def run_account_worker(
                 ):
                     print("LINE_GUARD_WORKER stage=sse_request_started", flush=True)
                 response = original_send(method, url, **kwargs)
-                if (
+                is_sse_request = (
                     method.upper() == "GET"
                     and kwargs.get("stream")
                     and url.split("?", 1)[0].endswith(sse_path)
-                    and response.status_code == 200
-                ):
+                )
+                if is_sse_request:
+                    headers = getattr(response, "headers", {}) or {}
+                    content_type = str(headers.get("content-type", "unknown"))
+                    content_length = str(headers.get("content-length", "unknown"))
+                    print(
+                        "LINE_GUARD_WORKER stage=sse_response_open "
+                        f"status={response.status_code} "
+                        f"content_type={content_type} "
+                        f"content_length={content_length}",
+                        flush=True,
+                    )
+                    original_iter_lines = getattr(response, "iter_lines", None)
+                    if callable(original_iter_lines):
+                        def observe_response_lines(*args, **line_kwargs):
+                            counts = {
+                                "total": 0,
+                                "event": 0,
+                                "data": 0,
+                                "comment": 0,
+                                "blank": 0,
+                                "other": 0,
+                            }
+                            try:
+                                for raw_line in original_iter_lines(*args, **line_kwargs):
+                                    counts["total"] += 1
+                                    if isinstance(raw_line, bytes):
+                                        line_text = raw_line.decode("utf-8", "replace")
+                                    else:
+                                        line_text = str(raw_line or "")
+                                    if not line_text:
+                                        kind = "blank"
+                                    elif line_text.startswith("event:"):
+                                        kind = "event"
+                                    elif line_text.startswith("data:"):
+                                        kind = "data"
+                                    elif line_text.startswith(":"):
+                                        kind = "comment"
+                                    else:
+                                        kind = "other"
+                                    counts[kind] += 1
+                                    if kind in ("event", "data", "other"):
+                                        print(
+                                            "LINE_GUARD_EVENT stage=sse_raw_line "
+                                            f"kind={kind} length={len(line_text)}",
+                                            flush=True,
+                                        )
+                                    yield raw_line
+                            except Exception as exc:
+                                print(
+                                    "LINE_GUARD_EVENT stage=sse_body_error "
+                                    f"exception_type={type(exc).__name__} "
+                                    f"lines={counts['total']}",
+                                    flush=True,
+                                )
+                                raise
+                            finally:
+                                print(
+                                    "LINE_GUARD_EVENT stage=sse_body_ended "
+                                    f"lines={counts['total']} "
+                                    f"event_lines={counts['event']} "
+                                    f"data_lines={counts['data']} "
+                                    f"comment_lines={counts['comment']} "
+                                    f"blank_lines={counts['blank']} "
+                                    f"other_lines={counts['other']}",
+                                    flush=True,
+                                )
+
+                        try:
+                            response.iter_lines = observe_response_lines
+                        except (AttributeError, TypeError):
+                            print(
+                                "LINE_GUARD_EVENT stage=sse_raw_line_observer_unavailable",
+                                flush=True,
+                            )
+                if is_sse_request and response.status_code == 200:
                     print("LINE_GUARD_WORKER stage=sse_http_200", flush=True)
                     store.set_status(owner_id, account_id, "online")
                 return response
