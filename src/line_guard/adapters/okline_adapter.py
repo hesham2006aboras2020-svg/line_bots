@@ -33,16 +33,40 @@ class OkLineCommandAdapter:
         self._attached = True
 
     def handle_message(self, ctx: Any) -> None:
+        print(
+            "LINE_GUARD_EVENT stage=message_handler_invoked "
+            f"is_group={str(bool(ctx.is_group)).lower()} "
+            f"has_text={str(bool(ctx.text)).lower()} "
+            f"has_sender={str(bool(ctx.sender)).lower()} "
+            f"has_destination={str(bool(ctx.to)).lower()}",
+            flush=True,
+        )
         if not ctx.is_group:
+            print(
+                "LINE_GUARD_EVENT stage=message_ignored reason=not_group",
+                flush=True,
+            )
             return
 
         if not ctx.text or not ctx.sender or not ctx.to:
+            print(
+                "LINE_GUARD_EVENT stage=message_ignored reason=missing_context_field",
+                flush=True,
+            )
             return
 
         if self.module_id is not None:
             if self.module_enabled is False:
+                print(
+                    "LINE_GUARD_EVENT stage=message_ignored reason=module_disabled",
+                    flush=True,
+                )
                 return
             if self.module_id != "master_control":
+                print(
+                    "LINE_GUARD_EVENT stage=message_ignored reason=non_master_module",
+                    flush=True,
+                )
                 return
 
         groups = self.registry.groups_for_account(
@@ -51,7 +75,16 @@ class OkLineCommandAdapter:
         )
 
         if ctx.to not in groups:
+            print(
+                "LINE_GUARD_EVENT stage=message_ignored reason=unbound_group",
+                flush=True,
+            )
             return
+
+        print(
+            "LINE_GUARD_EVENT stage=message_accepted",
+            flush=True,
+        )
 
         command_context = CommandContext(
             tenant_id=self.tenant_id,
