@@ -2,6 +2,25 @@ import json
 from line_guard import provision_cli
 
 
+class FakeOkLine:
+    instances = []
+    profile_mid = "sample-mid"
+
+    @classmethod
+    def from_tokens_file(cls, path):
+        instance = cls()
+        instance.path = path
+        instance.closed = False
+        cls.instances.append(instance)
+        return instance
+
+    def get_profile(self):
+        return {"mid": self.profile_mid, "displayName": "Test account"}
+
+    def close(self):
+        self.closed = True
+
+
 class FakeResponse:
     def __init__(self, payload):
         self.payload = json.dumps(payload).encode("utf-8")
@@ -57,7 +76,14 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
     monkeypatch, tmp_path, capsys
 ):
     session_file = tmp_path / "okline.json"
-    session_file.write_text('{"tokens":["sample"]}', encoding="utf-8")
+    session_data = {
+        "accessToken": "sample-access-token",
+        "refreshToken": "sample-refresh-token",
+        "certificate": "sample-certificate",
+        "mid": "sample-mid",
+        "e2ee": {"mid": "sample-mid", "latestKeyId": 1, "keys": []},
+    }
+    session_file.write_text(json.dumps(session_data), encoding="utf-8")
     captured = {}
     monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
     monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "provision-token")
@@ -73,6 +99,7 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
             "session_storage_key": "tenant-1/account-1/session.json",
         })
 
+    monkeypatch.setattr(provision_cli, "OkLine", FakeOkLine)
     monkeypatch.setattr(provision_cli, "urlopen", fake_urlopen)
 
     result = provision_cli.main([
@@ -81,13 +108,17 @@ def test_register_account_sends_session_to_edge_function_without_service_key(
         "--tenant-id", "tenant-1",
         "--display-name", "Test account",
         "--session-file", str(session_file),
+        "--module-id", "welcome",
     ])
 
     output = capsys.readouterr().out
     assert result == 0
     assert '"status": "registered"' in output
-    assert captured["body"]["session"] == {"tokens": ["sample"]}
+    assert FakeOkLine.instances[-1].path == str(session_file)
+    assert FakeOkLine.instances[-1].closed is True
+    assert captured["body"]["session"] == session_data
     assert captured["body"]["action"] == "register_account"
+    assert captured["body"]["module_id"] == "welcome"
     assert captured["headers"]["X-provision-token"] == "provision-token"
     assert "SUPABASE_SECRET_KEY" not in captured["body"]
     assert "tokens" not in output
@@ -124,3 +155,34 @@ def test_rejects_invalid_session_before_network_call(monkeypatch, tmp_path, caps
 
     assert result == 2
     assert "non-empty JSON object" in capsys.readouterr().err
+
+def test_live_identity_mismatch_blocks_provisioning(monkeypatch, tmp_path, capsys):
+    session_file = tmp_path / "okline.json"
+    session_file.write_text(json.dumps({
+        "accessToken": "sample-access-token",
+        "refreshToken": "sample-refresh-token",
+        "certificate": "sample-certificate",
+        "mid": "sample-mid",
+        "e2ee": {"mid": "sample-mid", "latestKeyId": 1, "keys": []},
+    }), encoding="utf-8")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("LINE_GUARD_PROVISION_TOKEN", "token")
+    monkeypatch.setattr(provision_cli, "OkLine", FakeOkLine)
+    FakeOkLine.profile_mid = "different-live-mid"
+
+    def unexpected_urlopen(*args, **kwargs):
+        raise AssertionError("Provisioning must not run when live identity mismatches.")
+
+    monkeypatch.setattr(provision_cli, "urlopen", unexpected_urlopen)
+    result = provision_cli.main([
+        "--actor-id", "owner-1",
+        "--account-id", "account-1",
+        "--tenant-id", "tenant-1",
+        "--display-name", "Test account",
+        "--session-file", str(session_file),
+    ])
+
+    assert result == 1
+    assert "does not match" in capsys.readouterr().err
+    FakeOkLine.profile_mid = "sample-mid"
+

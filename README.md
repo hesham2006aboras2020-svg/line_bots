@@ -4,7 +4,7 @@ A modular foundation for a commercial LINE group-management service using docume
 
 ## Product direction
 
-The product is one hosted platform with 20 independently configurable modules, not 20 user-account bots. Each customer subscribes to a plan, connects an authorized LINE Official Account integration, selects modules, and manages protected groups through a future web dashboard.
+The target fleet is one hosted platform with up to 20 specialized bot identities. Each module can be assigned to its own independently managed LINE account, while all accounts share central configuration, monitoring, and subscription controls. Each account has its own worker process, session object, health state, and group bindings. The web dashboard remains a future component.
 
 See [the full product catalog](docs/PRODUCT_CATALOG.md) for module responsibilities, commands, subscription limits, permission boundaries, and LINE API limitations.
 
@@ -14,11 +14,15 @@ See [the full product catalog](docs/PRODUCT_CATALOG.md) for module responsibilit
 - SQLite audit log and event processor.
 - Environment-based configuration.
 - Catalog of 20 modules, their command declarations, settings, and event requirements.
+- Persistent one-account-to-one-module assignment metadata in SQLite and Supabase PostgreSQL.
+- Independent process lifecycle management and restart supervision per registered account.
 - Four subscription tiers with selectable module entitlements.
 - Entitlement-aware command discovery and help output.
 - Unit tests for policy processing and the product catalog.
 
 ## LINE connection requirements
+
+The current OkLine session adapter is an experimental integration and is not equivalent to LINE's documented Messaging API. Its availability, account limits, session stability, and compliance with LINE terms are not guaranteed. Do not treat a successful worker start as proof that all module actions are supported.
 
 To use the official Messaging API, create a LINE Official Account, then enable Messaging API for it. This creates the Messaging API channel and provides the channel credentials used by the service. The account setup uses a LINE Business ID (or eligible LINE account sign-in).
 
@@ -46,4 +50,4 @@ Python 3.11+.
 
 ## Status
 
-The module catalog and subscription entitlement foundation are implemented. Live LINE webhook verification, official API client, durable multi-tenant storage, command handlers, dashboard, and billing are subsequent milestones.
+The module catalog, subscription entitlement foundation, account-to-module assignment schema, and independent worker supervision are implemented in part. Module-specific command handlers, live event verification, supported provider integrations, dashboard, and billing remain subsequent milestones.

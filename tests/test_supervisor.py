@@ -71,6 +71,21 @@ def test_start_account_sets_degraded_until_connection_is_verified(tmp_path):
     assert store.get_account("owner_1", "account_a")["status"] == "degraded"
 
 
+
+def test_fast_worker_readiness_is_not_overwritten_by_supervisor(tmp_path):
+    store, manager, _, supervisor = prepare_supervisor(tmp_path)
+
+    original_start = manager.start
+
+    def start_and_mark_online(account_id, session_path):
+        original_start(account_id, session_path)
+        store.set_status("owner_1", account_id, "online")
+
+    manager.start = start_and_mark_online
+    supervisor.start_account("account_a")
+
+    assert store.get_account("owner_1", "account_a")["status"] == "online"
+
 def test_disabled_account_cannot_be_started(tmp_path):
     store, manager, _, supervisor = prepare_supervisor(tmp_path)
     store.set_status("owner_1", "account_a", "disabled")

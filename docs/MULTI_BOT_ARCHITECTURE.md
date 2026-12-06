@@ -2,49 +2,52 @@
 
 ## Product model
 
-The service supports multiple independent logical bot identities per customer.
-Each identity has its own stable account ID, display name, integration type,
-health status, and group assignments. A customer can assign several identities
-to one protected group and assign one identity to several groups, subject to
-subscription limits.
+The target deployment supports up to 20 specialized bot identities, with one independent LINE account assigned to each product module. The accounts are centrally managed by one platform owner and may share a group while retaining separate identities.
 
-The current implementation uses the simulator integration. An authorized
-provider integration can be added later behind a documented adapter contract.
+Each registered account has:
+- a unique account ID and external LINE identity reference;
+- its own protected session object and local worker path;
+- one module assignment (one account per module per tenant);
+- an independent process, status, restart schedule, and logs;
+- one or more explicit group bindings.
+
+The 20 module IDs are defined in `line_guard.modules.MODULES`. A module assignment is metadata and does not imply that its commands or LINE actions are already implemented.
+
+## Assignment storage
+
+`bot_module_assignments` stores the one-to-one account/module mapping, an enabled flag, and module settings. Existing accounts are intentionally left unassigned until the owner explicitly maps them. This avoids silently changing the role of the current Dimo account.
+
+The platform store exposes owner-authorized operations to assign, list, enable, disable, and remove module assignments. Both SQLite (tests/local development) and Supabase PostgreSQL (hosted deployments) implement the same contract.
 
 ## Isolation and credentials
 
 - Every account and group binding belongs to exactly one tenant.
-- Registry reads and writes require the tenant ID.
-- An account from another tenant cannot be assigned to or inspected by the caller.
-- The registry stores only non-secret metadata and an optional external account
-  reference. It must never store passwords, personal-account session tokens,
-  cookies, or private client credentials.
-- Production credentials for an authorized integration belong in a dedicated
-  secrets manager, not in this registry or application logs.
+- Each worker reads only its own account record and session object.
+- A process failure or restart for one account must not stop sibling account workers.
+- Session objects and credentials are sensitive. Never print session contents, tokens, cookies, or raw authentication errors to logs.
+- Never ask users to share passwords or QR codes in chat.
+- Use only integrations and actions that are permitted by the provider and applicable terms.
 
 ## Fleet coordination
 
-Several bot identities may be assigned to the same group. The coordinator can
-identify online observers and produce a failover plan when one observer becomes
-unavailable. A healthy assigned observer can be designated to continue
-monitoring; if none exists, the plan requests owner attention.
+`AccountProcessManager` owns a separate operating-system process and lock per account. `AccountSupervisor` monitors each worker and retries failed accounts with bounded exponential backoff. This provides process isolation, not guaranteed LINE availability.
 
-This is monitoring failover only. It does not automatically re-add a removed
-account, kick a member, or call undocumented platform operations.
-
-## Current scope
+## Current implementation boundary
 
 Implemented:
-- logical bot account registry;
-- tenant-scoped group assignments;
-- account health states;
-- online observer selection;
-- deterministic monitoring failover plans;
-- unit tests for tenant isolation and failover behavior.
+- independent account registry and worker processes;
+- central account supervisor with restart backoff;
+- tenant-scoped group bindings;
+- one-to-one account/module assignment persistence;
+- SQLite and PostgreSQL store methods for module assignments;
+- per-account session storage metadata.
 
-Not yet implemented:
-- persistent database storage;
-- background health checks and worker queue;
-- dashboard and subscription enforcement for account counts;
-- live provider adapter and webhook verification;
-- any moderation action not explicitly supported by the selected authorized API.
+Still required:
+- enforce module-specific event and command routing in the live adapter;
+- implement and test each module's actual handlers and supported actions;
+- verify two separate accounts can remain connected concurrently;
+- test one worker failure without affecting another;
+- dashboard and subscription enforcement for the 20-account limit;
+- resource sizing and deployment strategy for the target fleet.
+
+The current OkLine adapter is experimental and uses a non-official session flow. It is not equivalent to the documented LINE Messaging API. Account stability, service availability, account limits, and compliance are not guaranteed. The architecture must not claim a module is operational until its handler and supported provider operation have passed integration tests.

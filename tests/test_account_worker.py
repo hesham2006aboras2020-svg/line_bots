@@ -1,5 +1,9 @@
 
-from line_guard.workers.account_worker import build_account_runtime
+from line_guard.workers.account_worker import (
+    apply_sse_timeout,
+    build_account_runtime,
+    run_bot_forever,
+)
 
 
 class FakeAPI:
@@ -18,6 +22,9 @@ class FakeBot:
 
     def on_message(self, handler):
         self.handlers.append(handler)
+
+    def run(self, **kwargs):
+        self.run_kwargs = kwargs
 
 
 def make_account(account_id, tenant_id):
@@ -132,3 +139,20 @@ def test_account_runtime_passes_postgres_configuration_to_commands(tmp_path):
     )
     assert adapter.commands.uses_postgres
     assert adapter.commands.database_url == database_url
+
+
+def test_bot_worker_uses_keepalive_and_default_reconnect():
+    bot = FakeBot(None)
+    run_bot_forever(bot)
+    assert bot.run_kwargs == {}
+
+def test_sse_timeout_replaces_none():
+    kwargs = {"timeout": None}
+    apply_sse_timeout(kwargs)
+    assert kwargs["timeout"] == (15, 35)
+
+
+def test_sse_timeout_overrides_existing_value():
+    kwargs = {"timeout": 30}
+    apply_sse_timeout(kwargs)
+    assert kwargs["timeout"] == (15, 35)
