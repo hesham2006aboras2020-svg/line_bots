@@ -1,5 +1,9 @@
 
-from line_guard.workers.account_worker import build_account_runtime, run_bot_forever
+from line_guard.workers.account_worker import (
+    apply_sse_timeout,
+    build_account_runtime,
+    run_bot_forever,
+)
 
 
 class FakeAPI:
@@ -141,3 +145,14 @@ def test_bot_worker_uses_keepalive_and_default_reconnect():
     bot = FakeBot(None)
     run_bot_forever(bot)
     assert bot.run_kwargs == {}
+
+def test_sse_timeout_replaces_none():
+    kwargs = {"timeout": None}
+    apply_sse_timeout(kwargs)
+    assert kwargs["timeout"] == (15, 35)
+
+
+def test_sse_timeout_overrides_existing_value():
+    kwargs = {"timeout": 30}
+    apply_sse_timeout(kwargs)
+    assert kwargs["timeout"] == (15, 35)

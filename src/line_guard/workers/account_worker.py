@@ -61,6 +61,11 @@ def build_account_runtime(
     return api, bot, adapter
 
 
+def apply_sse_timeout(kwargs: dict) -> None:
+    """Enforce bounded connection and read timeouts for SSE requests."""
+    kwargs["timeout"] = (15, 35)
+
+
 def run_bot_forever(bot: Any) -> None:
     """Keep the LINE event stream alive and reconnect after transport drops."""
     bot.run()
@@ -268,7 +273,7 @@ def run_account_worker(
                 if is_sse_request:
                     # Bound both connection establishment and idle stream reads.
                     # The stream reconnect loop can recover after a read timeout.
-                    kwargs.setdefault("timeout", (15, 35))
+                    apply_sse_timeout(kwargs)
                     print(
                         "LINE_GUARD_WORKER stage=sse_request_started "
                         "connect_timeout=15 read_timeout=35",
