@@ -53,3 +53,43 @@ Every accepted change is written to the group audit log. These commands persist
 settings only; they do not yet connect detector decisions to LINE moderation
 actions. On Supabase, apply migration
 `20261209010000_add_group_control_tables.sql` before using these commands.
+
+## Platform-owner group provisioning
+
+Registering a group is a separate platform-owner operation. The CLI sends only
+group metadata to the protected Supabase Edge Function; the service-role key
+never leaves Supabase.
+
+Before use, deploy the `provision-line-group` Edge Function and apply these
+migrations in timestamp order:
+
+1. `20261209010000_add_group_control_tables.sql`
+2. `20261209020000_add_group_provisioning_rpc.sql`
+
+The second migration creates a transaction-safe RPC that verifies the platform
+owner, verifies that the selected bot account belongs to the tenant, and then
+creates the group settings, default detector settings, and account/group
+binding atomically. Duplicate group registration is rejected; it never silently
+replaces the existing group owner.
+
+Example (replace the placeholders with verified IDs):
+
+```bash
+python -m line_guard.group_provision_cli \
+  --actor-id hesham_bots1 \
+  --tenant-id YOUR_TENANT_ID \
+  --group-id YOUR_LINE_GROUP_MID \
+  --owner-user-id YOUR_LINE_LOGIN_USER_ID \
+  --account-id YOUR_REGISTERED_BOT_ACCOUNT_ID \
+  --group-name "Your group name"
+```
+
+The environment must already contain `SUPABASE_URL` and
+`LINE_GUARD_PROVISION_TOKEN`. The actor ID must match the initialized platform
+owner. The group ID must be the LINE group MID (not its display name), and the
+account ID must identify an already registered bot account in the same tenant.
+The group owner ID is a stable LINE Login user ID, not a display name.
+
+This provisions ownership and configuration only. It does not prove that the
+bot account is currently a member of the LINE group, nor does it activate
+detector enforcement or moderation actions.
