@@ -216,7 +216,7 @@ class GroupControlStore:
         p = self._p
         now = _now()
         with self._connect() as db:
-            self._authorize_group(db, tenant_id, group_id, actor_id)
+            self._authorize_group(db, tenant_id, group_id, actor_id, ("owner",))
             group = self._group(db, tenant_id, group_id)
             if user_id == group["owner_user_id"]:
                 raise ValueError("The group owner role cannot be overwritten.")
@@ -294,13 +294,19 @@ class GroupControlStore:
 
     def has_active_subscription(self, tenant_id: str, group_id: str, user_id: str) -> bool:
         p = self._p
-        now = _now()
         with self._connect() as db:
-            row = db.execute(
-                f"""SELECT 1 FROM group_subscriptions WHERE tenant_id={p} AND group_id={p}
-                AND user_id={p} AND status='active' AND (expires_at IS NULL OR expires_at>{p})""",
-                (tenant_id, group_id, user_id, now),
-            ).fetchone()
+            if self.postgres:
+                row = db.execute(
+                    """SELECT 1 FROM group_subscriptions WHERE tenant_id=%s AND group_id=%s
+                    AND user_id=%s AND status='active' AND (expires_at IS NULL OR expires_at>NOW())""",
+                    (tenant_id, group_id, user_id),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    """SELECT 1 FROM group_subscriptions WHERE tenant_id=? AND group_id=?
+                    AND user_id=? AND status='active' AND (expires_at IS NULL OR expires_at>?)""",
+                    (tenant_id, group_id, user_id, _now()),
+                ).fetchone()
             return row is not None
 
     def create_card(self, tenant_id: str, group_id: str, actor_id: str,
@@ -328,14 +334,21 @@ class GroupControlStore:
     def verify_card(self, tenant_id: str, group_id: str, card_id: str,
                     user_id: str) -> bool:
         p = self._p
-        now = _now()
         with self._connect() as db:
-            row = db.execute(
-                f"""SELECT 1 FROM group_access_cards WHERE tenant_id={p} AND group_id={p}
-                AND card_id={p} AND owner_user_id={p} AND status='active'
-                AND (expires_at IS NULL OR expires_at>{p})""",
-                (tenant_id, group_id, card_id, user_id, now),
-            ).fetchone()
+            if self.postgres:
+                row = db.execute(
+                    """SELECT 1 FROM group_access_cards WHERE tenant_id=%s AND group_id=%s
+                    AND card_id=%s AND owner_user_id=%s AND status='active'
+                    AND (expires_at IS NULL OR expires_at>NOW())""",
+                    (tenant_id, group_id, card_id, user_id),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    """SELECT 1 FROM group_access_cards WHERE tenant_id=? AND group_id=?
+                    AND card_id=? AND owner_user_id=? AND status='active'
+                    AND (expires_at IS NULL OR expires_at>?)""",
+                    (tenant_id, group_id, card_id, user_id, _now()),
+                ).fetchone()
             return row is not None
 
     def revoke_card(self, tenant_id: str, group_id: str, actor_id: str,
