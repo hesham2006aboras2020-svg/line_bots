@@ -203,3 +203,37 @@ def test_master_control_module_handles_platform_commands(tmp_path):
 
     assert len(ctx.replies) == 1
     assert ctx.replies[0].startswith("pong:")
+
+
+def test_group_control_commands_are_wired_into_adapter(tmp_path):
+    from line_guard.group_control import GroupControlStore
+    from line_guard.platform_store import PlatformStore
+
+    registry = BotRegistry()
+    registry.register(BotAccount("account_master", "tenant_a", "Master"))
+    registry.bind_group("tenant_a", "group_a", "account_master")
+    commands = GroupCommandService(tmp_path / "legacy.sqlite3")
+
+    platform = PlatformStore(tmp_path / "platform.sqlite3")
+    platform.bootstrap_owner("platform-owner")
+    group_controls = GroupControlStore(platform)
+    group_controls.register_group(
+        "platform-owner", "tenant_a", "group_a", "owner_a"
+    )
+
+    bot = FakeBot()
+    adapter = OkLineCommandAdapter(
+        bot, registry, commands, "tenant_a", "account_master",
+        module_id="master_control", module_enabled=True,
+        group_controls=group_controls,
+    )
+    adapter.attach()
+
+    ctx = FakeContext(".gprotect maximum", "owner_a", "group_a")
+    bot.handlers[0](ctx)
+
+    assert len(ctx.replies) == 1
+    assert "maximum" in ctx.replies[0]
+    assert group_controls.get_group(
+        "tenant_a", "group_a"
+    )["protection_level"] == "maximum"
