@@ -2,6 +2,7 @@ from typing import Any
 
 from ..accounts import BotRegistry
 from ..command_admin import CommandContext, GroupCommandService
+from ..group_control_commands import GroupControlCommandService
 
 
 class OkLineCommandAdapter:
@@ -14,6 +15,7 @@ class OkLineCommandAdapter:
         account_id: str,
         module_id: str | None = None,
         module_enabled: bool | None = None,
+        group_controls: Any | None = None,
     ) -> None:
         self.bot = bot
         self.registry = registry
@@ -22,6 +24,9 @@ class OkLineCommandAdapter:
         self.account_id = account_id
         self.module_id = module_id
         self.module_enabled = module_enabled
+        self.group_control_commands = (
+            GroupControlCommandService(group_controls) if group_controls is not None else None
+        )
         self._attached = False
 
     def attach(self) -> None:
@@ -92,6 +97,15 @@ class OkLineCommandAdapter:
             sender_id=ctx.sender,
             module_id=self.module_id,
         )
+
+        if self.group_control_commands is not None:
+            control_result = self.group_control_commands.execute(
+                ctx.text, self.tenant_id, ctx.to, ctx.sender
+            )
+            if control_result.handled:
+                if control_result.response:
+                    ctx.reply(control_result.response)
+                return
 
         result = self.commands.execute(ctx.text, command_context)
 

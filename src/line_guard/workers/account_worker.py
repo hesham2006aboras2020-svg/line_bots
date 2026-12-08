@@ -7,6 +7,7 @@ from typing import Any, Callable
 from ..accounts import BotAccount, BotRegistry, BotStatus
 from ..adapters.okline_adapter import OkLineCommandAdapter
 from ..command_admin import GroupCommandService
+from ..group_control import GroupControlStore
 from ..store_factory import create_platform_store
 from ..session_storage import SessionFileSync, SupabaseSessionObjectStore
 
@@ -47,6 +48,8 @@ def build_account_runtime(
     bot = bot_factory(api)
 
     commands = GroupCommandService(database_path, database_url=database_url)
+    platform_store = create_platform_store(database_path, database_url)
+    group_controls = GroupControlStore(platform_store)
     adapter = OkLineCommandAdapter(
         bot=bot,
         registry=registry,
@@ -55,6 +58,7 @@ def build_account_runtime(
         account_id=account["account_id"],
         module_id=account.get("module_id"),
         module_enabled=account.get("module_enabled"),
+        group_controls=group_controls,
     )
     adapter.attach()
 
