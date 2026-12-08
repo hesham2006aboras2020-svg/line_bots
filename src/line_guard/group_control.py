@@ -127,6 +127,8 @@ class GroupControlStore:
         self.postgres = hasattr(platform_store, "database_url")
         if not self.postgres:
             with platform_store._connect() as db:
+                db.execute("PRAGMA journal_mode = WAL")
+                db.execute("PRAGMA synchronous = NORMAL")
                 db.executescript(SQLITE_SCHEMA)
 
     def _connect(self):
@@ -248,6 +250,57 @@ class GroupControlStore:
                 (tenant_id, group_id, user_id),
             ).fetchone()
             return row["role"] if row else None
+
+    def has_permission(self, tenant_id: str, group_id: str, user_id: str,
+                       permission: str) -> bool:
+        role = self.get_role(tenant_id, group_id, user_id)
+        rules = {
+            "view_panel": {"owner", "admin", "moderator"},
+            "moderate": {"owner", "admin", "moderator"},
+            "manage_settings": {"owner", "admin"},
+            "manage_roles": {"owner"},
+        }
+        if permission not in rules:
+            return False
+        return role in rules[permission]
+
+    def can_open_panel(self, tenant_id: str, group_id: str, user_id: str,
+                       card_id: str | None = None) -> bool:
+        if self.has_permission(tenant_id, group_id, user_id, "view_panel"):
+            return True
+        if self.has_active_subscription(tenant_id, group_id, user_id):
+            return True
+        return bool(card_id and self.verify_card(
+            tenant_id, group_id, card_id, user_id
+        ))
+
+    def remove_role(self, tenant_id: str, group_id: str, actor_id: str,
+                    user_id: str) -> bool:
+        p = self._p
+        with self._connect() as db:
+            self._authorize_group(db, tenant_id, group_id, actor_id, ("owner",))
+            group = self._group(db, tenant_id, group_id)
+            if user_id == group["owner_user_id"]:
+                raise ValueError("The group owner role cannot be removed.")
+            result = db.execute(
+                f"DELETE FROM group_roles WHERE tenant_id={p} AND group_id={p} AND user_id={p}",
+                (tenant_id, group_id, user_id),
+            )
+            return result.rowcount > 0
+
+    def set_invite_link(self, tenant_id: str, group_id: str, actor_id: str,
+                        is_open: bool) -> None:
+        if not isinstance(is_open, bool):
+            raise TypeError("is_open must be boolean.")
+        p = self._p
+        with self._connect() as db:
+            self._authorize_group(db, tenant_id, group_id, actor_id)
+            db.execute(
+                f"UPDATE group_control_settings SET invite_link_open={p}, updated_at=" +
+                ("NOW()" if self.postgres else "CURRENT_TIMESTAMP") +
+                f" WHERE tenant_id={p} AND group_id={p}",
+                (is_open, tenant_id, group_id),
+            )
 
     def set_protection_level(self, tenant_id: str, group_id: str, actor_id: str,
                              level: str) -> None:
