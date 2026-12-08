@@ -128,4 +128,4 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.group_control_settings,
     public.group_detector_settings, public.group_blacklist,
     public.group_protected_accounts, public.group_audit_logs TO service_role;
 
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.group_subscriptions_id_seq,\n    public.group_audit_logs_id_seq TO service_role;
