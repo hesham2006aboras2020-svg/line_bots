@@ -60,8 +60,11 @@ Registering a group is a separate platform-owner operation. The CLI sends only
 group metadata to the protected Supabase Edge Function; the service-role key
 never leaves Supabase.
 
-Before use, deploy the `provision-line-group` Edge Function and apply these
-migrations in timestamp order:
+Before use, apply these migrations in timestamp order, then deploy the Edge
+Function with JWT gateway verification disabled because it authenticates with
+the dedicated provisioning token in the request header:
+
+`supabase functions deploy provision-line-group --no-verify-jwt`
 
 1. `20261209010000_add_group_control_tables.sql`
 2. `20261209020000_add_group_provisioning_rpc.sql`
@@ -88,7 +91,8 @@ The environment must already contain `SUPABASE_URL` and
 `LINE_GUARD_PROVISION_TOKEN`. The actor ID must match the initialized platform
 owner. The group ID must be the LINE group MID (not its display name), and the
 account ID must identify an already registered bot account in the same tenant.
-The group owner ID is a stable LINE Login user ID, not a display name.
+The group owner ID must be the stable LINE user ID/MID obtained from a verified
+LINE event or trusted identity flow, not a display name.
 
 This provisions ownership and configuration only. It does not prove that the
 bot account is currently a member of the LINE group, nor does it activate
