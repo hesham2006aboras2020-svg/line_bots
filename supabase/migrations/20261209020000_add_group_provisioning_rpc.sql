@@ -44,6 +44,11 @@ BEGIN
     INSERT INTO public.platform_group_bindings
         (tenant_id, group_id, account_id, purpose)
     VALUES (p_tenant_id, p_group_id, p_account_id, 'protection');
+
+    INSERT INTO public.group_audit_logs
+        (tenant_id, group_id, actor_id, action, details)
+    VALUES (p_tenant_id, p_group_id, p_actor_id, 'group_provisioned',
+            'Initial group registration and bot account binding');
 END;
 $$;
 
