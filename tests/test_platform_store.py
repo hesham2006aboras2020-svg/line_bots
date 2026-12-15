@@ -150,3 +150,97 @@ def test_account_listing_exposes_assigned_module_state(tmp_path):
     account = store.list_accounts("owner_1")[0]
     assert account["module_id"] == "guardian"
     assert account["module_enabled"] is False
+
+
+from datetime import datetime, timedelta, timezone
+
+
+def test_dashboard_session_persists_and_validates(tmp_path):
+    db_path = tmp_path / "platform.db"
+    store = PlatformStore(db_path)
+
+    token = "test-session-token-" + ("x" * 40)
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    store.create_dashboard_session(
+        "line-user-123", token, expires_at
+    )
+
+    reopened = PlatformStore(db_path)
+    session = reopened.get_dashboard_session(token)
+
+    assert session is not None
+    assert session["user_id"] == "line-user-123"
+    assert "token_hash" not in session
+
+
+def test_dashboard_session_revocation(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    token = "test-session-token-" + ("y" * 40)
+
+    store.create_dashboard_session(
+        "line-user-123",
+        token,
+        datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    assert store.revoke_dashboard_session(token)
+    assert store.get_dashboard_session(token) is None
+    assert not store.revoke_dashboard_session(token)
+
+
+def test_dashboard_session_rejects_expired_token(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+    token = "test-session-token-" + ("z" * 40)
+
+    store.create_dashboard_session(
+        "line-user-123",
+        token,
+        datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+
+    assert store.get_dashboard_session(token) is None
+
+
+def test_dashboard_session_requires_valid_inputs(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+
+    with pytest.raises(ValueError):
+        store.create_dashboard_session(
+            "", "x" * 40,
+            datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+    with pytest.raises(ValueError):
+        store.create_dashboard_session(
+            "line-user-123", "short",
+            datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+
+    with pytest.raises(ValueError):
+        store.create_dashboard_session(
+            "line-user-123", "x" * 40,
+            datetime.now(),
+        )
+
+
+def test_cleanup_expired_dashboard_sessions(tmp_path):
+    store = PlatformStore(tmp_path / "platform.db")
+
+    expired_token = "expired-session-" + ("a" * 40)
+    active_token = "active-session-" + ("b" * 40)
+
+    store.create_dashboard_session(
+        "line-user-123",
+        expired_token,
+        datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+    store.create_dashboard_session(
+        "line-user-123",
+        active_token,
+        datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+
+    assert store.cleanup_expired_dashboard_sessions() == 1
+    assert store.get_dashboard_session(expired_token) is None
+    assert store.get_dashboard_session(active_token) is not None

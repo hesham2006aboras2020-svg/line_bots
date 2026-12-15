@@ -17,3 +17,11 @@ data/
 
 # Python package metadata
 *.egg-info/
+
+# Sensitive LINE credentials and runtime databases
+tokens.json
+*.session
+*.db
+*.sqlite
+*.pem
+*.key

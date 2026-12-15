@@ -6,6 +6,12 @@ import json
 import os
 import signal
 from threading import Event, Thread
+from urllib.parse import urlsplit
+
+from .auth.config import LineLoginConfig
+from .auth.cookies import build_state_cookie
+from .auth.oauth import build_login_url
+from .auth.state import create_state
 
 from .config import AppConfig
 from .runtime import build_processor
@@ -16,10 +22,17 @@ from .workers.supervisor import AccountSupervisor
 
 class HealthHandler(BaseHTTPRequestHandler):
     processor = None
+    platform_store = None
     mode = "core-only"
 
     def do_GET(self):
-        if self.path != "/health":
+        request_path = urlsplit(self.path).path
+
+        if request_path == "/auth/line/login":
+            self._start_line_login()
+            return
+
+        if request_path != "/health":
             self.send_error(404)
             return
 
@@ -35,11 +48,33 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _start_line_login(self):
+        try:
+            config = LineLoginConfig.from_env()
+            state = create_state(config.state_secret)
+            login_url = build_login_url(config, state)
+            state_cookie = build_state_cookie(state)
+        except (ValueError, RuntimeError):
+            body = b'{"error":"LINE Login is not configured."}'
+            self.send_response(503)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        self.send_response(302)
+        self.send_header("Location", login_url)
+        self.send_header("Set-Cookie", state_cookie)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, format, *args):
         return
 
 
-def _build_supervisor(config: AppConfig, owner_id: str):
+def _build_supervisor(config: AppConfig, owner_id: str, store):
     if importlib.util.find_spec("okline") is None:
         raise RuntimeError(
             "Account workers are enabled, but the 'okline' package is not installed."
@@ -47,7 +82,6 @@ def _build_supervisor(config: AppConfig, owner_id: str):
 
     from .workers.account_worker import run_account_worker
 
-    store = create_platform_store(config.database_path, config.database_url)
     if not store.is_platform_owner(owner_id):
         raise RuntimeError(
             "LINE_GUARD_OWNER_ID is not registered as the platform owner in the database."
@@ -71,6 +105,9 @@ def _build_supervisor(config: AppConfig, owner_id: str):
 def main():
     config = AppConfig.from_env()
     HealthHandler.processor = build_processor(config)
+    HealthHandler.platform_store = create_platform_store(
+        config.database_path, config.database_url
+    )
     HealthHandler.mode = "core-only"
 
     host = os.getenv("LINE_GUARD_HEALTH_HOST", "0.0.0.0")
@@ -78,7 +115,8 @@ def main():
     server = ThreadingHTTPServer((host, port), HealthHandler)
 
     owner_id = os.getenv("LINE_GUARD_OWNER_ID", "").strip()
-    store = manager = supervisor = None
+    store = HealthHandler.platform_store
+    manager = supervisor = None
     supervisor_stop = Event()
     supervisor_thread = None
 
@@ -99,7 +137,9 @@ def main():
 
     try:
         if owner_id:
-            store, manager, supervisor = _build_supervisor(config, owner_id)
+            store, manager, supervisor = _build_supervisor(
+                config, owner_id, store
+            )
             HealthHandler.mode = "account-supervisor"
 
             supervisor_thread = Thread(

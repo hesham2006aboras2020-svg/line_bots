@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from datetime import datetime, timezone
 from typing import Any
 
 from .modules import MODULES
@@ -303,3 +305,81 @@ class PostgresPlatformStore:
                 (tenant_id, account_id),
             ).fetchall()
         return tuple(row["group_id"] for row in rows)
+
+    def create_dashboard_session(
+        self,
+        user_id: str,
+        token: str,
+        expires_at: datetime,
+    ) -> None:
+        """Store only the hash of a dashboard session token."""
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("User ID is required.")
+        if not isinstance(token, str) or len(token) < 32:
+            raise ValueError("Invalid session token.")
+        if expires_at.tzinfo is None:
+            raise ValueError("Session expiry must be timezone-aware.")
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expiry = expires_at.astimezone(timezone.utc)
+
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO dashboard_sessions (token_hash, user_id, expires_at)
+                VALUES (%s, %s, %s)
+                """,
+                (token_hash, user_id, expiry),
+            )
+
+    def get_dashboard_session(self, token: str) -> dict[str, Any] | None:
+        """Return an active session without exposing its token hash."""
+        if not isinstance(token, str) or not token:
+            return None
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+        with self._connect() as db:
+            row = db.execute(
+                """
+                SELECT user_id, created_at, expires_at
+                FROM dashboard_sessions
+                WHERE token_hash = %s
+                  AND revoked_at IS NULL
+                  AND expires_at > NOW()
+                """,
+                (token_hash,),
+            ).fetchone()
+
+        return dict(row) if row is not None else None
+
+    def revoke_dashboard_session(self, token: str) -> bool:
+        """Revoke a dashboard session by its original token."""
+        if not isinstance(token, str) or not token:
+            return False
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                UPDATE dashboard_sessions
+                SET revoked_at = NOW()
+                WHERE token_hash = %s AND revoked_at IS NULL
+                """,
+                (token_hash,),
+            )
+
+        return cursor.rowcount > 0
+
+    def cleanup_expired_dashboard_sessions(self) -> int:
+        """Delete expired or revoked dashboard sessions."""
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                DELETE FROM dashboard_sessions
+                WHERE expires_at <= NOW() OR revoked_at IS NOT NULL
+                """
+            )
+
+        return cursor.rowcount

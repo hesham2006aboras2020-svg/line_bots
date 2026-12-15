@@ -1,8 +1,10 @@
 
 """Persistent platform ownership, account metadata, and group bindings."""
 
+import hashlib
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .modules import MODULES
@@ -81,6 +83,20 @@ class PlatformStore:
                         REFERENCES bot_accounts (account_id)
                         ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS dashboard_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_user
+                ON dashboard_sessions (user_id);
+
+                CREATE INDEX IF NOT EXISTS idx_dashboard_sessions_expiry
+                ON dashboard_sessions (expires_at);
             """)
 
     def bootstrap_owner(self, owner_user_id: str) -> None:
@@ -430,3 +446,92 @@ class PlatformStore:
             ).fetchall()
 
         return tuple(row[0] for row in rows)
+
+    def create_dashboard_session(
+        self,
+        user_id: str,
+        token: str,
+        expires_at: datetime,
+    ) -> None:
+        """Store only the hash of a dashboard session token."""
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise ValueError("User ID is required.")
+        if not isinstance(token, str) or len(token) < 32:
+            raise ValueError("Invalid session token.")
+        if expires_at.tzinfo is None:
+            raise ValueError("Session expiry must be timezone-aware.")
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expiry = expires_at.astimezone(timezone.utc).isoformat()
+
+        with self._connect() as db:
+            db.execute(
+                """
+                INSERT INTO dashboard_sessions (token_hash, user_id, expires_at)
+                VALUES (?, ?, ?)
+                """,
+                (token_hash, user_id, expiry),
+            )
+
+    def get_dashboard_session(self, token: str) -> dict | None:
+        """Return an active session without exposing its token hash."""
+        if not isinstance(token, str) or not token:
+            return None
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as db:
+            row = db.execute(
+                """
+                SELECT user_id, created_at, expires_at
+                FROM dashboard_sessions
+                WHERE token_hash = ?
+                  AND revoked_at IS NULL
+                  AND expires_at > ?
+                """,
+                (token_hash, now),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return {
+            "user_id": row[0],
+            "created_at": row[1],
+            "expires_at": row[2],
+        }
+
+    def revoke_dashboard_session(self, token: str) -> bool:
+        """Revoke a dashboard session by its original token."""
+        if not isinstance(token, str) or not token:
+            return False
+
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                UPDATE dashboard_sessions
+                SET revoked_at = CURRENT_TIMESTAMP
+                WHERE token_hash = ? AND revoked_at IS NULL
+                """,
+                (token_hash,),
+            )
+
+        return cursor.rowcount > 0
+
+    def cleanup_expired_dashboard_sessions(self) -> int:
+        """Delete expired or revoked dashboard sessions."""
+        now = datetime.now(timezone.utc).isoformat()
+
+        with self._connect() as db:
+            cursor = db.execute(
+                """
+                DELETE FROM dashboard_sessions
+                WHERE expires_at <= ? OR revoked_at IS NOT NULL
+                """,
+                (now,),
+            )
+
+        return cursor.rowcount
